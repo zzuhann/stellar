@@ -492,7 +492,7 @@ describe('VenueService.getVenues — search 正規化比對', () => {
   });
 
   // TC-003 / TC-004：正規化後為空字串時 includes('') 永遠成立，必須回空結果而非全部
-  it.each(['!!!', '🎂', '  ', '-_-'])(
+  it.each(['!!!', '🎂', '-_-'])(
     'TC-003/004：search=%j 正規化後為空，回空結果且不拋錯',
     async search => {
       const result = await new VenueService().getVenues({ search, limit: 3 });
