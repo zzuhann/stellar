@@ -798,6 +798,10 @@ export class VenueService {
 
     if (search !== undefined && search.length > 0) {
       const normalizedSearch = normalizeSearchText(search);
+      // '' would match every venue via includes('')
+      if (!normalizedSearch) {
+        venues = [];
+      }
       venues = venues.filter(v => normalizeSearchText(v.name).includes(normalizedSearch));
     }
 

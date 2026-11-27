@@ -490,6 +490,29 @@ describe('VenueService.getVenues — search 正規化比對', () => {
     expect(result.pagination.total).toBe(0);
     expect(result.pagination.totalPages).toBe(0);
   });
+
+  // TC-003 / TC-004：正規化後為空字串時 includes('') 永遠成立，必須回空結果而非全部
+  it.each(['!!!', '🎂', '  ', '-_-'])(
+    'TC-003/004：search=%j 正規化後為空，回空結果且不拋錯',
+    async search => {
+      const result = await new VenueService().getVenues({ search, limit: 3 });
+      if (Array.isArray(result)) throw new Error('expected paginated result');
+      expect(result.venues).toEqual([]);
+      expect(result.pagination.total).toBe(0);
+    }
+  );
+
+  it('TC-001：未帶 status 時，名稱符合的 pending/inactive/rejected 場地不會被搜到', async () => {
+    getWithLockSpy.mockResolvedValue([
+      buildVenue({ id: 'v-a', name: 'Lumi Lab', status: 'active' }),
+      buildVenue({ id: 'v-p', name: 'Lumi Lab 2', status: 'pending' }),
+      buildVenue({ id: 'v-i', name: 'Lumi Lab 3', status: 'inactive' }),
+      buildVenue({ id: 'v-r', name: 'Lumi Lab 4', status: 'rejected' }),
+    ]);
+    const result = await new VenueService().getVenues({ search: 'lumi lab' });
+    if (Array.isArray(result)) throw new Error('expected paginated result');
+    expect(result.venues.map(v => v.id)).toEqual(['v-a']);
+  });
 });
 
 describe('VenueService.getVenues — filter 交集', () => {
