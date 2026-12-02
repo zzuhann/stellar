@@ -127,6 +127,41 @@ describe('VenueController.getVenues - status 守門邏輯', () => {
   });
 });
 
+// TC-001：搜尋路徑一樣受 status 守門；service 被 mock，這裡只驗 controller 傳給 service 的參數
+describe('VenueController.getVenues - 搜尋時的 status 守門', () => {
+  let controller: VenueController;
+  let mockGetVenues: jest.Mock;
+  let res: Partial<Response>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetVenues = jest.fn().mockResolvedValue({ venues: [], pagination: {} });
+    (VenueService as jest.Mock).mockImplementation(() => ({ getVenues: mockGetVenues }));
+    controller = new VenueController();
+    res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
+  });
+
+  const buildReq = (validatedQuery: Record<string, unknown>): AuthenticatedRequest =>
+    ({ query: {}, validatedQuery }) as unknown as AuthenticatedRequest;
+
+  it('TC-001：未登入帶 search 不帶 status → status 維持 undefined（service 預設 active）', async () => {
+    await controller.getVenues(buildReq({ search: 'lumi lab', limit: 3 }), res as Response);
+
+    const params = mockGetVenues.mock.calls[0][0];
+    expect(params.search).toBe('lumi lab');
+    expect(params.status).toBeUndefined();
+  });
+
+  it.each(['all', 'pending', 'inactive', 'rejected'])(
+    'TC-001：未登入帶 search + status=%s → 被覆蓋成 active',
+    async status => {
+      await controller.getVenues(buildReq({ search: 'lumi lab', status }), res as Response);
+
+      expect(mockGetVenues.mock.calls[0][0].status).toBe('active');
+    }
+  );
+});
+
 // 注意：capacityRange/sort/status/region 的枚舉檢查與 limit 的格式/必填檢查，
 // 已改由 route 層的 validateRequest({ query: venueSchemas.getVenues }) 處理，
 // 對應測試在 tests/unit/venueValidation.test.ts。以下只測 controller 在
