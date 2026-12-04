@@ -1,4 +1,4 @@
-import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import * as Sentry from '@sentry/node';
 import { r2Client, hasR2Config, R2_BUCKET_NAME, R2_PUBLIC_URL } from '../config/r2-client';
 import { fetchWithSsrfGuard } from '../utils/ssrfGuard';
@@ -68,11 +68,6 @@ async function readWithSizeCap(
   }
 
   return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)));
-}
-
-export interface DeleteResult {
-  success: boolean;
-  error?: string;
 }
 
 export class ImageService {
@@ -278,66 +273,6 @@ export class ImageService {
       console.error('Error persisting fetched image:', error);
       Sentry.captureException(error, { tags: { context: 'image_import_upload' } });
       return { success: false, error: '上傳失敗', reason: 'fetch_failed' };
-    }
-  }
-
-  // 從 R2 刪除圖片
-  async deleteImage(imageUrl: string): Promise<DeleteResult> {
-    this.checkR2Config(); // AppError 直接往外拋，不包在 try 裡，避免被下方 catch 吞掉變成通用 400
-    try {
-      // 從 URL 解析檔案路徑
-      const filename = this.extractFilenameFromUrl(imageUrl);
-      if (!filename) {
-        return {
-          success: false,
-          error: '無效的圖片 URL',
-        };
-      }
-
-      // 準備刪除參數
-      const deleteParams = {
-        Bucket: R2_BUCKET_NAME,
-        Key: filename,
-      };
-
-      // 從 R2 刪除
-      const command = new DeleteObjectCommand(deleteParams);
-      await r2Client!.send(command);
-
-      return {
-        success: true,
-      };
-    } catch (error) {
-      console.error('Error deleting image:', error);
-      Sentry.captureException(error, { tags: { context: 'image_delete' } });
-      return {
-        success: false,
-        error: '刪除失敗',
-      };
-    }
-  }
-
-  // 從 URL 提取檔案路徑
-  private extractFilenameFromUrl(imageUrl: string): string | null {
-    try {
-      // 檢查是否是我們的 R2 URL
-      if (!imageUrl.startsWith(R2_PUBLIC_URL)) {
-        return null;
-      }
-
-      // 提取路徑部分
-      const url = new URL(imageUrl);
-      const pathname = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
-
-      // 確保是 images/ 開頭的路徑
-      if (!pathname.startsWith('images/')) {
-        return null;
-      }
-
-      return pathname;
-    } catch (error) {
-      console.error('Error extracting filename from URL:', error);
-      return null;
     }
   }
 

@@ -1,11 +1,5 @@
 import request from 'supertest';
 
-const mockDeleteImage = jest.fn();
-
-jest.mock('../../src/services/imageService', () => ({
-  ImageService: jest.fn().mockImplementation(() => ({ deleteImage: mockDeleteImage })),
-}));
-
 jest.mock('../../src/config/firebase', () => ({
   hasFirebaseConfig: true,
   auth: { verifyIdToken: jest.fn(() => Promise.resolve({ uid: 'anon-user' })) },
@@ -28,6 +22,5 @@ describe('DELETE /api/images/delete', () => {
       .send({ imageUrl: 'https://cdn.stellar-zone.com/images/poster.jpg' });
 
     expect(res.status).toBe(404);
-    expect(mockDeleteImage).not.toHaveBeenCalled();
   });
 });
