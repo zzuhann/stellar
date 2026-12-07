@@ -99,7 +99,9 @@ function makeFirestore(events: EventDoc[], adminIds: string[], userIds: string[]
         };
       }
       return {
-        get: () => Promise.resolve({ docs: events.map(e => ({ id: e.id, data: () => e.data })) }),
+        select: () => ({
+          get: () => Promise.resolve({ docs: events.map(e => ({ id: e.id, data: () => e.data })) }),
+        }),
         doc: (id: string) => refOf('coffeeEvents', id),
       };
     },

@@ -38,9 +38,9 @@ export class EventService {
   private collection = hasFirebaseConfig && db ? db.collection('coffeeEvents') : null;
   private userService = new UserService();
 
-  // Approved, not-ended events with corrupted datetimes dropped and submitter email stripped.
+  // Approved, not-ended events with corrupted datetimes dropped and submitter email and source stripped.
   // Cached 24h with a lock; expiry is re-checked on every read so callers never see ended events.
-  async getApprovedActiveEventsBase(): Promise<Omit<CoffeeEvent, 'createdByEmail'>[]> {
+  async getApprovedActiveEventsBase(): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>[]> {
     this.checkFirebaseConfig();
 
     const events = await cache.getWithLock(

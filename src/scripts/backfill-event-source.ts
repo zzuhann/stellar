@@ -1,23 +1,25 @@
 /**
- * STELLAR - Backfill: 補寫 coffeeEvents.source
+ * STELLAR - Backfill: coffeeEvents.source
  *
- * 背景：
- *   活動新增 source 欄位（import / submission）。舊活動沒有此欄位，這支腳本依「建立者
- *   現在是不是管理員」推論：createdBy 是 admin → import，其餘（含對不到 user）→ submission。
- *   已有 source 的文件一律跳過。規格：specs/features/event-source/design-backend.md
+ * Why:
+ *   Events now carry source (import / submission). Older events lack it; this script infers it
+ *   from whether the creator is an admin today: admin -> import, anyone else (including a
+ *   createdBy with no user doc) -> submission. Docs that already have source are skipped.
+ *   Spec: specs/features/event-source/design-backend.md
  *
- * 使用方式：
- *   1. 確認 .env 已設定 FIREBASE_PROJECT_ID / FIREBASE_PRIVATE_KEY / FIREBASE_CLIENT_EMAIL
- *   2. 先跑 dry-run（預設，不寫入）：
+ * Usage:
+ *   1. .env must set FIREBASE_PROJECT_ID / FIREBASE_PRIVATE_KEY / FIREBASE_CLIENT_EMAIL
+ *   2. Dry-run first (default, writes nothing):
  *        npx tsx src/scripts/backfill-event-source.ts
- *   3. 目視確認 pending 的 import / submission 筆數後，加 --commit 才會寫入：
+ *   3. After checking the pending import / submission counts, write with --commit:
  *        npx tsx src/scripts/backfill-event-source.ts --commit
  *
- * 注意：
- *   - 會對生產資料寫入，預設一律 dry-run
- *   - 只 update({ source })，不動 updatedAt；逐筆 transaction，內部重讀，已有 source 就跳過
- *   - 可重複執行：第二次 dry-run 應顯示將寫入 0 筆
- *   - 不經 API，不會清 Cloud Run 的記憶體快取；commit 後請 DELETE /cache/clear
+ * Notes:
+ *   - Writes production data; dry-run unless --commit is passed
+ *   - Only update({ source }), never updatedAt; one transaction per doc that re-reads and skips
+ *     docs that gained a source meanwhile
+ *   - Idempotent: a second dry-run should report 0 writes
+ *   - Bypasses the API, so Cloud Run in-memory caches stay stale; call DELETE /cache/clear after
  */
 
 import dotenv from 'dotenv';
@@ -130,7 +132,10 @@ export async function runEventSourceBackfill(
   const adminSnap = await firestore.collection('users').where('role', '==', 'admin').get();
   const adminIds = new Set(adminSnap.docs.map(d => d.id));
 
-  const eventsSnap = await firestore.collection('coffeeEvents').get();
+  const eventsSnap = await firestore
+    .collection('coffeeEvents')
+    .select('source', 'createdBy', 'status')
+    .get();
   const docs: BackfillEventDoc[] = eventsSnap.docs.map(d => {
     const data = d.data();
     return { id: d.id, source: data.source, createdBy: data.createdBy, status: data.status };

@@ -101,7 +101,7 @@ paths:
           description: 非管理員帶 source=import（code EVENT_SOURCE_FORBIDDEN）
           content:
             application/json:
-              example: { error: 預設訊息, code: EVENT_SOURCE_FORBIDDEN }
+              example: { error: 只有管理員可以建立匯入來源的活動, code: EVENT_SOURCE_FORBIDDEN }
 
   /events/map-data:
     get:
