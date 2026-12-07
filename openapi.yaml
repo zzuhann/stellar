@@ -97,6 +97,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ValidationError' }
               example: { error: 'title is required', code: VALIDATION_ERROR, field: title }
+        '403':
+          description: 非管理員帶 source=import（code EVENT_SOURCE_FORBIDDEN）
+          content:
+            application/json:
+              example: { error: 預設訊息, code: EVENT_SOURCE_FORBIDDEN }
 
   /events/map-data:
     get:
@@ -1603,6 +1608,13 @@ components:
         untilGone:
           type: boolean
           description: 選填。領完為止；datetime.end 仍必填，作為下架時間（前端預設開始日 + 7 天）。
+        source:
+          type: string
+          enum: [import, submission]
+          description: >-
+            選填，預設 submission。import 僅管理員可帶（匯入工具），非管理員帶 import 回 403
+            EVENT_SOURCE_FORBIDDEN。建立後不可變；公開與本人回應不會回傳此欄位，僅管理員的
+            pending／活動列表會回傳。
 
     UpdateEventData:
       type: object
