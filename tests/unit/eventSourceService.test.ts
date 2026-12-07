@@ -56,10 +56,9 @@ const query: Record<string, jest.Mock> = {};
 query.where = jest.fn(() => query);
 query.orderBy = jest.fn(() => query);
 query.limit = jest.fn(() => query);
-query.get = jest.fn(async () => ({
-  docs: queryResult.docs,
-  empty: queryResult.docs.length === 0,
-}));
+query.get = jest.fn(() =>
+  Promise.resolve({ docs: queryResult.docs, empty: queryResult.docs.length === 0 })
+);
 
 beforeEach(() => {
   jest.clearAllMocks();

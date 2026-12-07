@@ -83,7 +83,7 @@ function makeFirestore(events: EventDoc[], adminIds: string[], userIds: string[]
 
   runTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
     fn({
-      get: async (ref: { id: string }) => ({ exists: true, data: () => liveData[ref.id] }),
+      get: (ref: { id: string }) => Promise.resolve({ exists: true, data: () => liveData[ref.id] }),
       update,
     })
   );
@@ -93,18 +93,18 @@ function makeFirestore(events: EventDoc[], adminIds: string[], userIds: string[]
       if (name === 'users') {
         return {
           where: () => ({
-            get: async () => ({ docs: adminIds.map(id => ({ id })) }),
+            get: () => Promise.resolve({ docs: adminIds.map(id => ({ id })) }),
           }),
           doc: (id: string) => refOf('users', id),
         };
       }
       return {
-        get: async () => ({ docs: events.map(e => ({ id: e.id, data: () => e.data })) }),
+        get: () => Promise.resolve({ docs: events.map(e => ({ id: e.id, data: () => e.data })) }),
         doc: (id: string) => refOf('coffeeEvents', id),
       };
     },
-    getAll: async (...refs: Array<{ id: string }>) =>
-      refs.map(r => ({ id: r.id, exists: userIds.includes(r.id) })),
+    getAll: (...refs: Array<{ id: string }>) =>
+      Promise.resolve(refs.map(r => ({ id: r.id, exists: userIds.includes(r.id) }))),
     runTransaction,
   };
   return { firestore: firestore as unknown as Firestore, update, runTransaction, liveData };
