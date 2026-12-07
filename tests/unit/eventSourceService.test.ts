@@ -259,19 +259,30 @@ describe('AdminService.getAdminEvents source normalization', () => {
 });
 
 describe('responses without source (owner-facing)', () => {
-  it('TC-021: getUserSubmittedEventsPaginated strips source from every event', async () => {
+  it('TC-021: getUserSubmittedEventsPaginated strips source and createdByEmail from every event', async () => {
     queryResult.docs = [
-      { id: 'a', data: () => ({ title: 'a', status: 'approved', source: 'import' }) },
+      {
+        id: 'a',
+        data: () => ({
+          title: 'a',
+          status: 'approved',
+          source: 'import',
+          createdByEmail: 'fan@example.com',
+        }),
+      },
       { id: 'b', data: () => ({ title: 'b', status: 'pending', source: 'submission' }) },
       { id: 'c', data: () => ({ title: 'c', status: 'pending' }) },
     ];
     const result = await new EventService().getUserSubmittedEventsPaginated('u1');
     expect(result.events).toHaveLength(3);
-    for (const e of result.events) expect(e).not.toHaveProperty('source');
+    for (const e of result.events) {
+      expect(e).not.toHaveProperty('source');
+      expect(e).not.toHaveProperty('createdByEmail');
+    }
   });
 
   it.each(['updateEvent', 'resubmitEvent'])(
-    'TC-022: %s response has no source but keeps createdByEmail',
+    'TC-022: %s response has neither source nor createdByEmail',
     async path => {
       addDoc('e1', {
         status: 'rejected',
@@ -286,7 +297,8 @@ describe('responses without source (owner-facing)', () => {
           ? await svc.updateEvent('e1', { title: 'x' }, 'owner', 'user')
           : await svc.resubmitEvent('e1', 'owner');
       expect(result).not.toHaveProperty('source');
-      expect(result).toHaveProperty('createdByEmail', 'fan@example.com');
+      expect(result).not.toHaveProperty('createdByEmail');
+      expect(result).toMatchObject({ id: 'e1', createdBy: 'owner' });
     }
   );
 });

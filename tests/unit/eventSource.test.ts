@@ -1,7 +1,6 @@
 import { eventSchemas } from '../../src/middleware/validation';
 import {
   normalizeEventSource,
-  stripEventSource,
   toPublicEvent,
   toPublicEvents,
   withNormalizedSource,
@@ -91,11 +90,5 @@ describe('source stripping for public responses (TC-020)', () => {
       expect(e).not.toHaveProperty('createdByEmail');
       expect(e).not.toHaveProperty('source');
     }
-  });
-
-  it('stripEventSource removes only source and keeps createdByEmail', () => {
-    const out = stripEventSource(raw);
-    expect(out).not.toHaveProperty('source');
-    expect(out).toHaveProperty('createdByEmail', 'fan@example.com');
   });
 });

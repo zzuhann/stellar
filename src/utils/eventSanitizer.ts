@@ -20,13 +20,6 @@ export function toPublicEvents<T extends CoffeeEvent>(
   return events.map(toPublicEvent);
 }
 
-/** Strip only `source`, for owner-facing responses that keep createdByEmail as-is. */
-export function stripEventSource<T extends { source?: unknown }>(event: T): Omit<T, 'source'> {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { source: _source, ...rest } = event;
-  return rest;
-}
-
 /** Anything other than 'import' (missing, null, invalid) counts as 'submission'. */
 export function normalizeEventSource(event: object): EventSource {
   return (event as { source?: unknown }).source === 'import' ? 'import' : 'submission';

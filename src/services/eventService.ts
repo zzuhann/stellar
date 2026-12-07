@@ -21,7 +21,6 @@ import { generateEventSlug } from '../utils/eventSlug';
 import {
   toPublicEvent,
   toPublicEvents,
-  stripEventSource,
   withNormalizedSource,
   serializeEventDatetime,
   serializeEventsDatetime,
@@ -676,7 +675,7 @@ export class EventService {
     updateData: UpdateEventData,
     userId: string,
     userRole: string
-  ): Promise<Omit<CoffeeEvent, 'source'>> {
+  ): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>> {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(eventId);
     const doc = await withTimeoutAndRetry(() => docRef.get());
@@ -762,7 +761,7 @@ export class EventService {
     }
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
-    return stripEventSource({
+    return toPublicEvent({
       id: updatedDoc.id,
       ...updatedDoc.data(),
     } as CoffeeEvent);
@@ -1083,7 +1082,10 @@ export class EventService {
   }
 
   // 重新送審功能
-  async resubmitEvent(eventId: string, userId: string): Promise<Omit<CoffeeEvent, 'source'>> {
+  async resubmitEvent(
+    eventId: string,
+    userId: string
+  ): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>> {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(eventId);
     const doc = await withTimeoutAndRetry(() => docRef.get());
@@ -1129,7 +1131,7 @@ export class EventService {
     }
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
-    return stripEventSource({
+    return toPublicEvent({
       id: updatedDoc.id,
       ...updatedDoc.data(),
     } as CoffeeEvent);
@@ -1320,7 +1322,7 @@ export class EventService {
     const pageItems = sorted.slice(skipClamped, skipClamped + safeLimit);
 
     return {
-      events: pageItems.map(stripEventSource),
+      events: toPublicEvents(pageItems),
       summary: { total, pending, approved },
       pagination: {
         page: clampedPage,
