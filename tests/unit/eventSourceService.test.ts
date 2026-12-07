@@ -212,40 +212,40 @@ describe('EventService.getPendingEvents source normalization (TC-016)', () => {
 });
 
 describe('AdminService.getAdminEvents source normalization', () => {
-  const mixed = () => [
-    { id: 'a', data: () => ({ title: 'a', source: 'import' }) },
-    { id: 'b', data: () => ({ title: 'b' }) },
-    { id: 'c', data: () => ({ title: 'c', source: 'foo' }) },
-    { id: 'd', data: () => ({ title: 'd', source: null }) },
+  const variants: Array<[string, unknown, 'import' | 'submission']> = [
+    ['import', 'import', 'import'],
+    ['submission', 'submission', 'submission'],
+    ['missing', undefined, 'submission'],
+    ['invalid', 'foo', 'submission'],
+    ['null', null, 'submission'],
   ];
+  const withSource = (title: string, source: unknown) =>
+    source === undefined ? { title } : { title, source };
 
-  it.each([
-    ['id', { id: 'a' }, 'import'],
-    ['id (missing source)', { id: 'x' }, 'submission'],
-    ['slug', { slug: 's' }, 'submission'],
-    ['list', {}, null],
-  ])('TC-017: %s path returns normalized source', async (label, params, expected) => {
-    queryResult.docs = mixed();
-    if (label.startsWith('id')) {
-      addDoc('a', { title: 'a', source: 'import' });
-      addDoc('x', { title: 'x' });
-    }
-    if (label === 'slug') queryResult.docs = [mixed()[1]];
-    // The module-level collection handle is captured at construction.
-    const service = new AdminService();
-    const result = await service.getAdminEvents(params);
-    if (expected) {
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0].source).toBe(expected);
-    } else {
-      expect(result.pagination.total).toBe(4);
-      expect(result.data.map(e => e.source)).toEqual([
-        'import',
-        'submission',
-        'submission',
-        'submission',
-      ]);
-    }
+  it.each(variants)('TC-017: id path, source %s', async (_label, source, expected) => {
+    addDoc('e1', withSource('e1', source));
+    const result = await new AdminService().getAdminEvents({ id: 'e1' });
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0].source).toBe(expected);
+  });
+
+  it.each(variants)('TC-017: slug path, source %s', async (_label, source, expected) => {
+    queryResult.docs = [{ id: 'e1', data: () => withSource('e1', source) }];
+    const result = await new AdminService().getAdminEvents({ slug: 's' });
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0].source).toBe(expected);
+  });
+
+  it('TC-017: list path keeps all five docs with normalized source', async () => {
+    queryResult.docs = variants.map(([label, source]) => ({
+      id: label,
+      data: () => withSource(label, source),
+    }));
+    const result = await new AdminService().getAdminEvents({});
+    expect(result.pagination.total).toBe(5);
+    expect(result.data.map(e => [e.id, e.source])).toEqual(
+      variants.map(([label, , expected]) => [label, expected])
+    );
   });
 
   it('TC-019: cached raw docs are normalized on read without being mutated', async () => {
