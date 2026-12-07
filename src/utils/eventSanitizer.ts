@@ -1,19 +1,42 @@
 import { Timestamp } from 'firebase-admin/firestore';
-import { CoffeeEvent } from '../models/types';
+import { CoffeeEvent, EventSource } from '../models/types';
 
 /**
- * Strip submitter PII before an event is serialized into an API response.
- * createdByEmail is only used internally (approval/rejection notification emails)
- * and must never reach a read endpoint — public or authenticated.
+ * Strip internal-only fields before an event is serialized into a public API response.
+ * - createdByEmail: submitter PII, only used internally (approval/rejection notification emails)
+ * - source: operational field (import vs submission), only admin endpoints expose it
  */
-export function toPublicEvent<T extends CoffeeEvent>(event: T): Omit<T, 'createdByEmail'> {
+export function toPublicEvent<T extends CoffeeEvent>(
+  event: T
+): Omit<T, 'createdByEmail' | 'source'> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { createdByEmail: _createdByEmail, ...publicEvent } = event;
+  const { createdByEmail: _createdByEmail, source: _source, ...publicEvent } = event;
   return publicEvent;
 }
 
-export function toPublicEvents<T extends CoffeeEvent>(events: T[]): Omit<T, 'createdByEmail'>[] {
+export function toPublicEvents<T extends CoffeeEvent>(
+  events: T[]
+): Omit<T, 'createdByEmail' | 'source'>[] {
   return events.map(toPublicEvent);
+}
+
+/** Strip only `source`, for owner-facing responses that keep createdByEmail as-is. */
+export function stripEventSource<T extends { source?: unknown }>(event: T): Omit<T, 'source'> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { source: _source, ...rest } = event;
+  return rest;
+}
+
+/** Anything other than 'import' (missing, null, invalid) counts as 'submission'. */
+export function normalizeEventSource(event: object): EventSource {
+  return (event as { source?: unknown }).source === 'import' ? 'import' : 'submission';
+}
+
+/** Returns a copy with `source` normalized; never mutates the input (it may be a cached object). */
+export function withNormalizedSource<T extends object>(
+  event: T
+): Omit<T, 'source'> & { source: EventSource } {
+  return { ...event, source: normalizeEventSource(event) };
 }
 
 type WithIsoDatetime<T extends { datetime: { start: Timestamp; end: Timestamp } }> = Omit<

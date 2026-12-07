@@ -18,6 +18,8 @@ export interface Artist {
   updatedAt: Timestamp;
 }
 
+export type EventSource = 'import' | 'submission';
+
 export interface CoffeeEvent {
   id: string;
   slug?: string | null;
@@ -57,6 +59,7 @@ export interface CoffeeEvent {
     startAt?: Timestamp;
   };
   untilGone?: boolean; // No announced end date; datetime.end is only the takedown time
+  source?: EventSource; // Set once at creation, immutable; missing means 'submission'
   status: 'pending' | 'approved' | 'rejected';
   rejectedReason?: string; // 拒絕原因（status 為 rejected 時使用）
   viewCount?: number;
@@ -407,6 +410,7 @@ export interface CreateEventData {
     startAt?: Date | string | { _seconds: number; _nanoseconds: number };
   };
   untilGone?: boolean;
+  source?: EventSource;
 }
 
 // 編輯活動資料（不包含 artistIds）
