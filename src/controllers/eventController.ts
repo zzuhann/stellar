@@ -108,10 +108,11 @@ export class EventController {
       );
     }
 
-    const event = await this.eventService.createEvent(eventData, userId, userEmail);
-    // Never echo the submitter's email back to the client
+    const event = await this.eventService.createEvent(eventData, userId, userEmail, req.user?.role);
+    // Never echo the submitter's email or the internal source back to the client
     const publicEvent = { ...event };
     delete publicEvent.createdByEmail;
+    delete publicEvent.source;
     res.status(201).json(publicEvent);
   };
 
