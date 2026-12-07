@@ -8,6 +8,7 @@ import {
   UpdateEventData,
 } from '../models/types';
 import { cache } from '../utils/cache';
+import { toPublicEvent } from '../utils/eventSanitizer';
 import { z } from 'zod';
 import { eventSchemas } from '../middleware/validation';
 
@@ -108,11 +109,9 @@ export class EventController {
       );
     }
 
-    const event = await this.eventService.createEvent(eventData, userId, userEmail);
-    // Never echo the submitter's email back to the client
-    const publicEvent = { ...event };
-    delete publicEvent.createdByEmail;
-    res.status(201).json(publicEvent);
+    const event = await this.eventService.createEvent(eventData, userId, userEmail, req.user?.role);
+    // Never echo the submitter's email or the internal source back to the client
+    res.status(201).json(toPublicEvent(event));
   };
 
   // 編輯活動

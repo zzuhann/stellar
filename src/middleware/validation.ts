@@ -840,6 +840,7 @@ export const eventSchemas = {
       .optional(),
     reservation: reservationSchema.optional(),
     untilGone: z.boolean().optional(),
+    source: z.enum(['import', 'submission']).optional(),
     submitterEmail: submitterEmailSchema,
   }),
 
