@@ -21,7 +21,6 @@ import { generateEventSlug } from '../utils/eventSlug';
 import {
   toPublicEvent,
   toPublicEvents,
-  withNormalizedSource,
   serializeEventDatetime,
   serializeEventsDatetime,
   filterOutCorruptedDatetime,
@@ -37,9 +36,9 @@ export class EventService {
   private collection = hasFirebaseConfig && db ? db.collection('coffeeEvents') : null;
   private userService = new UserService();
 
-  // Approved, not-ended events with corrupted datetimes dropped and submitter email and source stripped.
+  // Approved, not-ended events with corrupted datetimes dropped and submitter email stripped.
   // Cached 24h with a lock; expiry is re-checked on every read so callers never see ended events.
-  async getApprovedActiveEventsBase(): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>[]> {
+  async getApprovedActiveEventsBase(): Promise<Omit<CoffeeEvent, 'createdByEmail'>[]> {
     this.checkFirebaseConfig();
 
     const events = await cache.getWithLock(
@@ -118,8 +117,12 @@ export class EventService {
       this.collection.where('status', '==', 'pending').orderBy('createdAt', 'desc').get()
     );
 
-    return snapshot.docs.map(doc =>
-      withNormalizedSource({ id: doc.id, ...doc.data() } as CoffeeEvent)
+    return snapshot.docs.map(
+      doc =>
+        ({
+          id: doc.id,
+          ...doc.data(),
+        }) as CoffeeEvent
     );
   }
 
@@ -553,18 +556,12 @@ export class EventService {
   async createEvent(
     eventData: CreateEventData,
     userId: string,
-    userEmail: string,
-    userRole: string = 'user' // fail-closed: a caller that forgets the role is never admin
+    userEmail: string
   ): Promise<CoffeeEvent> {
     this.checkFirebaseConfig();
 
     if (!db) {
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Firebase 問題，請檢查環境變數');
-    }
-
-    // Reject before any Firestore read/write or notification
-    if (eventData.source === 'import' && userRole !== 'admin') {
-      throw new AppError(403, 'EVENT_SOURCE_FORBIDDEN', '只有管理員可以建立匯入來源的活動');
     }
 
     // 驗證所有藝人是否存在且已審核（並行查詢）
@@ -636,7 +633,6 @@ export class EventService {
           },
         }),
       ...(eventData.untilGone && { untilGone: true }),
-      source: eventData.source ?? ('submission' as const),
       status: 'pending' as const,
       createdBy: userId,
       createdByEmail: userEmail || undefined,
@@ -675,7 +671,7 @@ export class EventService {
     updateData: UpdateEventData,
     userId: string,
     userRole: string
-  ): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>> {
+  ): Promise<CoffeeEvent> {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(eventId);
     const doc = await withTimeoutAndRetry(() => docRef.get());
@@ -761,10 +757,10 @@ export class EventService {
     }
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
-    return toPublicEvent({
+    return {
       id: updatedDoc.id,
       ...updatedDoc.data(),
-    } as CoffeeEvent);
+    } as CoffeeEvent;
   }
 
   async updateEventStatus(
@@ -1082,10 +1078,7 @@ export class EventService {
   }
 
   // 重新送審功能
-  async resubmitEvent(
-    eventId: string,
-    userId: string
-  ): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>> {
+  async resubmitEvent(eventId: string, userId: string): Promise<CoffeeEvent> {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(eventId);
     const doc = await withTimeoutAndRetry(() => docRef.get());
@@ -1131,10 +1124,10 @@ export class EventService {
     }
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
-    return toPublicEvent({
+    return {
       id: updatedDoc.id,
       ...updatedDoc.data(),
-    } as CoffeeEvent);
+    } as CoffeeEvent;
   }
 
   // 更新 artists 的 activeEventIds（只有 approved 時才加入）
@@ -1322,7 +1315,7 @@ export class EventService {
     const pageItems = sorted.slice(skipClamped, skipClamped + safeLimit);
 
     return {
-      events: toPublicEvents(pageItems),
+      events: pageItems,
       summary: { total, pending, approved },
       pagination: {
         page: clampedPage,

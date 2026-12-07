@@ -3,7 +3,6 @@ import { withTimeoutAndRetry } from '../utils/firestoreTimeout';
 import { Artist, CoffeeEvent, Venue, VenueStatus } from '../models/types';
 import { cache } from '../utils/cache';
 import { AppError } from '../utils/AppError';
-import { withNormalizedSource } from '../utils/eventSanitizer';
 
 const ADMIN_CACHE_TTL_MINUTES = 24 * 60;
 
@@ -67,7 +66,7 @@ export class AdminService {
           pagination: { page: 1, limit: params.limit ?? 20, total: 0, totalPages: 0 },
         };
       }
-      const event = withNormalizedSource({ id: doc.id, ...doc.data() } as CoffeeEvent);
+      const event = { id: doc.id, ...doc.data() } as CoffeeEvent;
       return {
         data: [event],
         pagination: { page: 1, limit: params.limit ?? 20, total: 1, totalPages: 1 },
@@ -85,10 +84,7 @@ export class AdminService {
           pagination: { page: 1, limit: params.limit ?? 20, total: 0, totalPages: 0 },
         };
       }
-      const event = withNormalizedSource({
-        id: snapshot.docs[0].id,
-        ...snapshot.docs[0].data(),
-      } as CoffeeEvent);
+      const event = { id: snapshot.docs[0].id, ...snapshot.docs[0].data() } as CoffeeEvent;
       return {
         data: [event],
         pagination: { page: 1, limit: params.limit ?? 20, total: 1, totalPages: 1 },
@@ -130,8 +126,7 @@ export class AdminService {
     const total = filtered.length;
     const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
     return {
-      // Normalize after the cache read so cached raw docs are never mutated
-      data: filtered.slice(skip, skip + limit).map(withNormalizedSource),
+      data: filtered.slice(skip, skip + limit),
       pagination: { page, limit, total, totalPages },
     };
   }
