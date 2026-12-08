@@ -53,6 +53,19 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#039;');
 }
 
+// Prefilled 來源 entry tells survey responses apart by entry point (specs/_product/survey-2026-12.md)
+const SURVEY_URL =
+  'https://docs.google.com/forms/d/e/1FAIpQLSd4sxZEnDxRzMaDuJmOGJAvoW40wjyDDo-P9tHcllBs-7be4g/viewform?usp=pp_url&entry.1187509988=';
+
+function surveyBlock(lines: string[], source: string): string {
+  const href = SURVEY_URL + encodeURIComponent(source);
+  return `
+  <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #eee;">
+    ${lines.map(line => `<p>${line}</p>`).join('\n    ')}
+    <p><a href="${href}" target="_blank" rel="noopener noreferrer">填寫問卷</a></p>
+  </div>`;
+}
+
 interface ArtistApprovalEmailData {
   email: string;
   displayName?: string;
@@ -139,6 +152,13 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
 
     <p>已經可以在 STELLAR 首頁查看囉：<a href="https://www.stellar-zone.com">https://www.stellar-zone.com</a></p>
   </div>
+${surveyBlock(
+  [
+    '想跟我們分享你參加或舉辦生日應援的經驗嗎？',
+    '花 3 分鐘填份小問卷，透過你的經驗讓 STELLAR 成為更好用的平台～！',
+  ],
+  '藝人通過信'
+)}
 
   <div class="footer">
     <p>如果有任何問題，也歡迎和我們聯繫</p>
@@ -287,6 +307,13 @@ export async function sendEventApprovalEmail(data: EventApprovalEmailData): Prom
 
     <p>點擊後可以前往活動頁面查看：<br>${eventLinks}</p>
   </div>
+${surveyBlock(
+  [
+    '想跟我們分享你辦生日應援的經驗嗎？',
+    '我們正在了解主辦怎麼挑場地，花 3 分鐘填份小問卷，能幫助 STELLAR 把場地資訊做得更實用～',
+  ],
+  '活動通過信'
+)}
 
   <div class="footer">
     <p>如果有任何問題，也歡迎和我們聯繫</p>
