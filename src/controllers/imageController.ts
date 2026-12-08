@@ -48,45 +48,6 @@ export class ImageController {
     }
   };
 
-  // 刪除圖片
-  deleteImage = async (
-    req: AuthenticatedRequest,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const { imageUrl } = req.body;
-
-      // 驗證必填欄位
-      if (!imageUrl) {
-        res.status(400).json({
-          success: false,
-          error: '未提供圖片 URL',
-          code: 'VALIDATION_ERROR',
-          field: 'imageUrl',
-        });
-        return;
-      }
-
-      // 刪除圖片
-      const result = await this.imageService.deleteImage(imageUrl);
-
-      if (result.success) {
-        res.json({
-          success: true,
-        });
-      } else {
-        res.status(400).json({
-          success: false,
-          error: result.error,
-          code: 'IMAGE_DELETE_FAILED',
-        });
-      }
-    } catch (error) {
-      next(error);
-    }
-  };
-
   // 檢查服務狀態
   getServiceStatus = (_req: AuthenticatedRequest, res: Response): void => {
     try {

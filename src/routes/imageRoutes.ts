@@ -13,8 +13,5 @@ router.get('/status', (req, res) => imageController.getServiceStatus(req, res));
 router.post('/upload', authenticateToken, uploadSingle, (req, res, next) =>
   imageController.uploadImage(req, res, next)
 );
-router.delete('/delete', authenticateToken, (req, res, next) =>
-  imageController.deleteImage(req, res, next)
-);
 
 export default router;
