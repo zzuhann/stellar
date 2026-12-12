@@ -6,7 +6,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
-import rateLimit from 'express-rate-limit';
+import { makeLimiter } from './middleware/makeLimiter';
 import fs from 'fs';
 import path from 'path';
 import YAML from 'yaml';
@@ -48,25 +48,7 @@ app.use(
 );
 
 // Rate Limiting - 放寬限制以避免正常使用受阻
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 分鐘
-  max: 1000, // 提高到 1000 次請求 (平均 67/分鐘)
-  message: { error: 'Too many requests, please try again later', code: 'RATE_LIMITED' },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-// Places API 的寬鬆限制（因為地址搜尋會頻繁呼叫）
-const placesLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 分鐘
-  max: 2000, // 提高到 2000 次請求
-  message: { error: 'Too many places requests, please try again later', code: 'RATE_LIMITED' },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-app.use(limiter);
-app.use('/api/places', placesLimiter);
+app.use(makeLimiter(1000, 'requests'));
 
 // CORS 設定
 const allowedOrigins = [
