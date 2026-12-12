@@ -27,7 +27,6 @@ router.get('/reservations', eventController.getReservationEvents);
 router.get('/:id', optionalAuthenticate, eventController.getEventById);
 router.post('/:id/view', eventViewLimiter, eventController.recordView);
 
-// 其他需要登入的路由
 router.post(
   '/',
   authenticateToken,
@@ -43,7 +42,6 @@ router.put(
 router.patch('/:id/resubmit', authenticateToken, eventController.resubmitEvent);
 router.delete('/:id', authenticateToken, eventController.deleteEvent);
 
-// 管理員專用路由
 router.get('/admin/pending', authenticateToken, requireAdmin, eventController.getPendingEvents);
 router.put('/:id/approve', authenticateToken, requireAdmin, eventController.approveEvent);
 router.put(

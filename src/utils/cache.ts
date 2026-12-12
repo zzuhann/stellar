@@ -20,17 +20,14 @@ class MemoryCache {
 
   // 帶 Lock 的快取取得，防止快取過期時的雪崩效應
   async getWithLock<T>(key: string, fetchFn: () => Promise<T>, ttlMinutes: number): Promise<T> {
-    // 1. 快取有效，直接返回
     const cached = this.get<T>(key);
     if (cached !== null) return cached;
 
-    // 2. 有人正在查詢中，等待結果
     const pending = this.pendingRequests.get(key);
     if (pending) {
       return pending as Promise<T>;
     }
 
-    // 3. 沒人在查，執行查詢並設定 Lock
     const promise: Promise<T> = fetchFn()
       .then(result => {
         // Invalidated mid-fetch (e.g. an event was approved): the result may predate the write.
@@ -64,7 +61,6 @@ class MemoryCache {
       return null;
     }
 
-    // 檢查是否過期
     if (Date.now() > item.expires) {
       this.cache.delete(key);
       return null;
@@ -86,7 +82,6 @@ class MemoryCache {
     this.pendingRequests.clear();
   }
 
-  // 清除特定 pattern 的 keys
   clearPattern(pattern: string): void {
     this.recordInvalidation(k => k.includes(pattern));
     for (const key of this.cache.keys()) {

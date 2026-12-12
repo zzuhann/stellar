@@ -27,10 +27,7 @@ export interface FetchImageResult extends UploadResult {
 const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
 const MAX_FETCH_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB，與既有 validateFile 上限一致
 
-// content-type → 副檔名對應表，用於 uploadImageFromUrl 組 pseudoFile.originalname。
-// 不能相信來源網址路徑本身的副檔名：CDN（例如 IG）常見用內部／歷史命名，副檔名
-// 跟實際 served 的 content-type 可能不一致（例如路徑是 .heic，但 content-type 是
-// image/jpeg），若拿路徑副檔名去跑 validateFile 的副檔名檢查，會誤擋掉合法圖片。
+// Map by served content-type, not the URL's extension: CDNs (e.g. IG) often disagree (path .heic, served image/jpeg)
 const CONTENT_TYPE_TO_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
   'image/jpg': '.jpg',
@@ -77,7 +74,6 @@ export class ImageService {
     }
   }
 
-  // 檢查 buffer 開頭是否符合指定 magic bytes
   private matchesMagicBytes(buffer: Buffer, signature: number[]): boolean {
     if (buffer.length < signature.length) {
       return false;
@@ -85,7 +81,6 @@ export class ImageService {
     return signature.every((byte, index) => buffer[index] === byte);
   }
 
-  // 檢查 buffer 實際內容是否為宣稱的 mimetype 對應的真實圖片格式
   private isValidImageContent(buffer: Buffer, mimetype: string): boolean {
     switch (mimetype) {
       case 'image/jpeg':
@@ -104,29 +99,24 @@ export class ImageService {
     }
   }
 
-  // 驗證檔案類型
   private validateFile(file: Express.Multer.File): { valid: boolean; error?: string } {
     const allowedMimeTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp'];
     const maxSize = 5 * 1024 * 1024; // 5MB
     const minSize = 1024; // 1KB，真實圖片不可能小於此大小
 
-    // 檢查檔案大小上限
     if (file.size > maxSize) {
       return { valid: false, error: '檔案過大' };
     }
 
-    // 檢查檔案大小下限
     if (file.size < minSize) {
       return { valid: false, error: '檔案過小或內容不完整' };
     }
 
-    // 檢查 MIME type
     if (!allowedMimeTypes.includes(file.mimetype)) {
       return { valid: false, error: '檔案格式不支援' };
     }
 
-    // 檢查副檔名
     const ext = path.extname(file.originalname).toLowerCase();
     if (!allowedExtensions.includes(ext)) {
       return { valid: false, error: '檔案格式不支援' };
@@ -140,7 +130,6 @@ export class ImageService {
     return { valid: true };
   }
 
-  // 生成唯一檔名
   private generateFilename(originalName: string): string {
     const timestamp = Date.now();
     const randomString = crypto.randomBytes(16).toString('hex');
@@ -151,7 +140,6 @@ export class ImageService {
   // 驗證 → 產生檔名 → 上傳到 R2，這段邏輯同時被「使用者上傳檔案」與「伺服器抓取外部網址」兩個
   // public method 共用，不重複寫兩次
   private async persistValidatedFile(file: Express.Multer.File): Promise<UploadResult> {
-    // 驗證檔案
     const validation = this.validateFile(file);
     if (!validation.valid) {
       return {
@@ -160,10 +148,8 @@ export class ImageService {
       };
     }
 
-    // 生成檔名
     const filename = this.generateFilename(file.originalname);
 
-    // 準備上傳參數
     const uploadParams = {
       Bucket: R2_BUCKET_NAME,
       Key: filename,
@@ -172,11 +158,9 @@ export class ImageService {
       ContentLength: file.size,
     };
 
-    // 上傳到 R2
     const command = new PutObjectCommand(uploadParams);
     await r2Client!.send(command);
 
-    // 建構公開 URL
     const imageUrl = `${R2_PUBLIC_URL}/${filename}`;
 
     return {
@@ -186,7 +170,6 @@ export class ImageService {
     };
   }
 
-  // 上傳圖片到 R2（使用者本機檔案）
   async uploadImage(file: Express.Multer.File): Promise<UploadResult> {
     this.checkR2Config(); // AppError 直接往外拋，不包在 try 裡，避免被下方 catch 吞掉變成通用 400
     try {
@@ -201,9 +184,7 @@ export class ImageService {
     }
   }
 
-  // 輸入外部圖片網址，伺服器抓取後跑既有驗證＋R2 上傳邏輯，回傳 R2 網址。
-  // 供貼文匯入輔助（Phase A）使用，封面圖與詳細圖片共用同一支方法，見
-  // specs/features/event-import-assistant/design-backend.md〈圖片抓取共用邏輯〉。
+  // Fetch an external image URL, then run the normal validation + R2 upload; shared by cover and detail images
   async uploadImageFromUrl(sourceUrl: string): Promise<FetchImageResult> {
     try {
       this.checkR2Config();
@@ -276,7 +257,6 @@ export class ImageService {
     }
   }
 
-  // 檢查 R2 服務狀態
   getServiceStatus(): { available: boolean; message: string } {
     if (!hasR2Config) {
       return {

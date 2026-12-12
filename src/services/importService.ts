@@ -7,14 +7,7 @@ import { normalizeSocialHandles } from '../utils/socialHandle';
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
-// 已依 requirements.md／design-backend.md 的抽取要求撰寫，涵蓋：
-// - 無法可靠判斷的欄位回 null，不猜測、不捏造
-// - 沒寫結束日期時 eventDateEnd 回 null，不假設等於開始日期
-// - 日期沒寫年份時，依提供的今天日期推算正確年份
-// - 地址只取地址本體，不混入方向指引文字（例如捷運 X 號出口）
-//
-// 不抽取活動時段（timeStart/timeEnd）：這支匯入功能的欄位刻意與既有
-// EventSubmissionForm 對齊，該表單只有 startDate/endDate 日期，沒有時段欄位。
+// Extraction rules: null when unsure, no end date stays null, infer a missing year, address only. No time slots: the form has dates only.
 const EXTRACTION_PROMPT = `你是專門從台灣 Instagram／Threads 生日應援咖啡廳貼文中抽取活動資訊的助手。
 請閱讀下方貼文文案，抽取以下欄位，並嚴格依照指定的 JSON 結構回傳：
 
@@ -92,10 +85,7 @@ export interface ParsedCaptionResult {
   parsed?: ParsedCaptionFields;
 }
 
-/**
- * 欄位層級的合理性檢查：單一欄位格式怪異就把該欄位丟回 null，不整包拒絕。
- * 每次有欄位被丟回 null 都記 log，作為試點期間觀察 Gemini 抽取品質的依據。
- */
+/** Per-field sanity check: a bad field becomes null (and is logged) instead of rejecting the whole result */
 function sanitizeDates(
   eventDateStart: string | null,
   eventDateEnd: string | null
@@ -192,10 +182,7 @@ async function buildParsedFields(extraction: GeminiExtraction): Promise<ParsedCa
 }
 
 export class ImportService {
-  /**
-   * 呼叫 Gemini 結構化解析貼文文案，無狀態，不寫入任何資料庫。
-   * 呼叫端（controller）需先確認 GEMINI_API_KEY 已設定（未設定回 503，不是這個 method 的職責）。
-   */
+  /** Stateless Gemini parse; the caller must check GEMINI_API_KEY first */
   async parseCaption(caption: string): Promise<ParsedCaptionResult> {
     let geminiResponse: globalThis.Response;
     try {

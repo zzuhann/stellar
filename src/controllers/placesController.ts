@@ -43,7 +43,6 @@ export class PlacesController {
     }
   }
 
-  // Google Places Autocomplete API 代理
   autocomplete = async (req: Request, res: Response): Promise<void> => {
     if (!this.apiKey) {
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Maps service unavailable');
@@ -61,7 +60,6 @@ export class PlacesController {
     const data = await response.json();
 
     if (response.ok && data.suggestions) {
-      // 轉換 Google Places API 回應格式為前端期望的格式
       const predictions = data.suggestions
         .filter((suggestion: unknown) => (suggestion as GoogleSuggestion).placePrediction)
         .map((suggestion: unknown) => {
@@ -91,7 +89,6 @@ export class PlacesController {
     }
   };
 
-  // Google Places Details API 代理
   placeDetails = async (req: Request, res: Response): Promise<void> => {
     if (!this.apiKey) {
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Maps service unavailable');
@@ -118,7 +115,6 @@ export class PlacesController {
         data.addressComponents?.find(c => c.types?.includes('administrative_area_level_1'))
           ?.longText || '';
 
-      // 轉換為前端期望的格式
       const result = {
         geometry: {
           location: {

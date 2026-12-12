@@ -1,11 +1,6 @@
 import { AppError } from '../utils/AppError';
 
-/**
- * 幫 Google Places API 的 fetch 呼叫加上 timeout 與重試。
- * 只重試網路層失敗（fetch 直接 throw，例如連線被 abort、DNS 失敗）；
- * Google API 回傳的 4xx/5xx 業務錯誤會正常回傳 Response（ok: false），不會走進 catch，
- * 因此不會被無意義地重試。
- */
+/** Adds timeout and retry; only network-level failures retry, Google 4xx/5xx come back as a normal Response */
 export async function fetchWithRetry(
   url: string,
   init: RequestInit,

@@ -65,7 +65,6 @@ export class ArtistService {
       return baseSlug;
     }
 
-    // 衝突時用 doc ID 前 6 碼作為 suffix
     return `${baseSlug}-${docId.substring(0, 6).toLowerCase()}`;
   }
 
@@ -100,11 +99,9 @@ export class ArtistService {
 
     await withTimeoutAndRetry(() => docRef.set(newArtist));
 
-    // 清除相關快取（新增 pending 藝人會影響 pending 列表）
     cache.clearPattern('artists:filters:');
     cache.clearPattern('admin:artists:');
 
-    // 通知管理員有新投稿（非同步，不阻塞回應）
     sendArtistSubmissionNotification(userEmail || undefined, artistData.stageName).catch(err => {
       console.error('[email] artist submission notification error:', err);
     });
@@ -124,7 +121,6 @@ export class ArtistService {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(artistId);
 
-    // 讀取 artist 資料（用於寄信及清除 slug 快取）
     const doc = await withTimeoutAndRetry(() => docRef.get());
     if (!doc.exists) {
       throw new AppError(404, 'ARTIST_NOT_FOUND', `藝人不存在: ${artistId}`);
@@ -144,7 +140,6 @@ export class ArtistService {
     else if (status === 'approved' || status === 'exists') {
       updateData.rejectedReason = null;
 
-      // 如果是審核通過且有管理員更新團名，應用更新
       if (adminUpdate?.groupNames !== undefined) {
         updateData.groupNames =
           adminUpdate.groupNames && adminUpdate.groupNames.length > 0
@@ -155,7 +150,6 @@ export class ArtistService {
 
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
-    // 清除相關快取
     this.invalidateArtist(artistId, artistData.slug);
 
     // Status is persisted; send now so later steps failing cannot drop the mail
@@ -172,19 +166,16 @@ export class ArtistService {
       cache.clearPattern('artists:top:');
     }
 
-    // 審核通過時寄送通知信（非同步，不阻塞回應）
     if (status === 'approved' && artistData.createdByEmail) {
       this.sendApprovalEmailAsync([artistData]);
     }
 
-    // 只返回更新的欄位，前端已有完整資料
     return {
       id: artistId,
       ...updateData,
     } as Artist;
   }
 
-  // 非同步寄送審核通過通知信（不阻塞主流程）
   private sendApprovalEmailAsync(artists: Artist[]): void {
     const getUserDisplayName = async (userId: string): Promise<string | undefined> => {
       const user = await this.userService.getUserById(userId);
@@ -212,7 +203,6 @@ export class ArtistService {
     });
   }
 
-  // 編輯藝人資料
   async updateArtist(
     artistId: string,
     artistData: UpdateArtistData,
@@ -222,7 +212,6 @@ export class ArtistService {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(artistId);
 
-    // 讀取一次檢查存在性和權限
     const doc = await withTimeoutAndRetry(() => docRef.get());
 
     if (!doc.exists) {
@@ -231,7 +220,6 @@ export class ArtistService {
 
     const existingData = doc.data();
 
-    // 檢查權限：管理員可以編輯任何藝人，一般用戶只能編輯自己的投稿
     if (userRole !== 'admin' && existingData?.createdBy !== userId) {
       throw new AppError(403, 'ARTIST_EDIT_FORBIDDEN', '權限不足');
     }
@@ -241,23 +229,19 @@ export class ArtistService {
       updatedAt: Timestamp.now(),
     };
 
-    // 直接更新
     await withTimeoutAndRetry(() =>
       docRef.update(updateData as unknown as Record<string, unknown>)
     );
 
-    // 清除相關快取
     this.invalidateArtist(artistId, existingData?.slug);
     // 注意：藝人資料改變不會影響統計結果，所以不需要清除統計快取
 
-    // 返回更新的欄位和 ID
     return {
       id: artistId,
       ...updateData,
     } as Artist;
   }
 
-  // 批次審核藝人 (支援個別團名更新)
   async batchUpdateArtistStatus(
     updates: Array<{
       artistId: string;
@@ -272,12 +256,10 @@ export class ArtistService {
       return [];
     }
 
-    // 批次讀取所有 artist 資料（用於寄信及清除 slug 快取）
     const allArtistDocs = await Promise.all(
       updates.map(u => withTimeoutAndRetry(() => this.collection.doc(u.artistId).get()))
     );
 
-    // 檢查所有 artists 是否存在
     const missingArtists = allArtistDocs
       .map((doc, index) => (!doc.exists ? updates[index].artistId : null))
       .filter((id): id is string => id !== null);
@@ -293,10 +275,8 @@ export class ArtistService {
       updates.find(u => u.artistId === a.id && u.status === 'approved')
     );
 
-    // 使用 Firestore 的 batch 操作
     const batch = db.batch();
 
-    // 為每個藝人建立個別的更新資料
     for (const update of updates) {
       const docRef = this.collection.doc(update.artistId);
 
@@ -313,7 +293,6 @@ export class ArtistService {
       else if (update.status === 'approved' || update.status === 'exists') {
         updateData.rejectedReason = null;
 
-        // 如果有提供團名，應用更新
         if (update.groupNames !== undefined) {
           updateData.groupNames =
             update.groupNames && update.groupNames.length > 0 ? update.groupNames : undefined;
@@ -323,14 +302,11 @@ export class ArtistService {
       batch.update(docRef, updateData);
     }
 
-    // 執行批次操作
     await withTimeoutAndRetry(() => batch.commit());
 
-    // 清除相關快取
     this.invalidateArtistLists();
     // 注意：藝人狀態改變不會影響統計結果，所以不需要清除統計快取
 
-    // 清除相關藝人的個別快取
     for (const artist of allArtistsData) {
       cache.delete(`artist:${artist.id}`);
       if (artist.slug) cache.delete(`artist:slug:${artist.slug}`);
@@ -352,12 +328,10 @@ export class ArtistService {
     if (rejectedForEmail.length > 0) this.sendRejectionEmailAsync(rejectedForEmail);
     if (existsForEmail.length > 0) this.sendExistsEmailAsync(existsForEmail);
 
-    // 審核通過時寄送通知信（非同步，不阻塞回應）
     if (approvedArtistsData.length > 0) {
       this.sendApprovalEmailAsync(approvedArtistsData);
     }
 
-    // 返回更新的結果
     const results: Artist[] = updates.map(update => ({
       id: update.artistId,
       status: update.status,
@@ -369,12 +343,10 @@ export class ArtistService {
     return results;
   }
 
-  // 重新送審功能
   async resubmitArtist(artistId: string, userId: string): Promise<Artist> {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(artistId);
 
-    // 讀取一次檢查存在性、權限和狀態
     const doc = await withTimeoutAndRetry(() => docRef.get());
 
     if (!doc.exists) {
@@ -383,12 +355,10 @@ export class ArtistService {
 
     const existingData = doc.data();
 
-    // 檢查權限：只有創建者可以重新送審
     if (existingData?.createdBy !== userId) {
       throw new AppError(403, 'ARTIST_RESUBMIT_FORBIDDEN', '權限不足: 只能重新送審自己的投稿');
     }
 
-    // 只有 rejected 狀態可以重新送審
     if (existingData?.status !== 'rejected') {
       throw new AppError(409, 'ARTIST_RESUBMIT_INVALID_STATE', '只能重新送審已拒絕的藝人');
     }
@@ -401,11 +371,9 @@ export class ArtistService {
 
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
-    // 清除相關快取
     this.invalidateArtist(artistId, existingData?.slug);
     // 注意：resubmit 不會影響已審核藝人的統計，所以不需要清除統計快取
 
-    // 通知管理員有重新送審（非同步，不阻塞回應）
     if (existingData?.createdByEmail) {
       sendArtistSubmissionNotification(existingData.createdByEmail, existingData.stageName).catch(
         err => {
@@ -440,7 +408,6 @@ export class ArtistService {
 
     await withTimeoutAndRetry(() => this.collection.doc(artistId).delete());
 
-    // 清除相關快取
     this.invalidateArtist(artistId, artistData?.slug);
   }
 
@@ -491,7 +458,6 @@ export class ArtistService {
     this.checkFirebaseConfig();
     const cacheVersion = cache.version();
 
-    // Firestore 自動產生的 ID 為 20 碼英數字
     const isFirestoreId = /^[a-zA-Z0-9]{20}$/.test(slugOrId);
 
     if (isFirestoreId) {
@@ -532,14 +498,12 @@ export class ArtistService {
     const doc = snapshot.docs[0];
     const artist = { id: doc.id, ...doc.data() } as Artist;
 
-    // 同時以 slug 和 ID 快取
     cache.set(slugCacheKey, artist, 360, cacheVersion);
     cache.set(`artist:${doc.id}`, artist, 360, cacheVersion);
 
     return artist;
   }
 
-  // 新增：支援進階篩選的藝人查詢
   async getArtistsWithFilters(filters: ArtistFilterParams): Promise<ArtistWithEventCount[]> {
     this.checkFirebaseConfig();
 
@@ -573,7 +537,6 @@ export class ArtistService {
     return sortedArtists;
   }
 
-  // 私有方法：使用基礎快取的 approved 藝人篩選
   private async getApprovedArtistsWithFilters(
     filters: ArtistFilterParams
   ): Promise<ArtistWithEventCount[]> {
@@ -600,21 +563,17 @@ export class ArtistService {
     return this.sortArtists(withCount, filters.sortBy, filters.sortOrder) as ArtistWithEventCount[];
   }
 
-  // 私有方法：記憶體中篩選藝人
   private filterArtistsInMemory(artists: Artist[], filters: ArtistFilterParams): Artist[] {
     let result = [...artists];
 
-    // 創建者篩選
     if (filters.createdBy) {
       result = result.filter(artist => artist.createdBy === filters.createdBy);
     }
 
-    // 生日週篩選
     if (filters.birthdayWeek) {
       result = this.filterByBirthdayWeek(result, filters.birthdayWeek);
     }
 
-    // 搜尋篩選（模糊搜尋：忽略特殊字符如連字符、括號等）
     if (filters.search) {
       // Keep any script's letters (Hangul, kana...) so non-Latin/CJK queries don't normalize to ''
       const normalizeString = (str: string) => str.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -634,7 +593,6 @@ export class ArtistService {
     return result;
   }
 
-  // 私有方法：篩選生日週
   private filterByBirthdayWeek(
     artists: Artist[],
     birthdayWeek: { startDate: string; endDate: string }
@@ -642,7 +600,6 @@ export class ArtistService {
     return artists.filter(artist => {
       if (!artist.birthday) return false;
 
-      // 從查詢參數中提取年份，將生日轉換為該年份的日期進行比較
       const queryYear = new Date(birthdayWeek.startDate).getFullYear();
       const [, month, day] = artist.birthday.split('-');
       const birthdayInQueryYear = `${queryYear}-${month}-${day}`;
@@ -653,7 +610,6 @@ export class ArtistService {
     });
   }
 
-  // 私有方法：基本藝人排序
   private sortArtists(
     artists: Artist[],
     sortBy?: 'stageName' | 'coffeeEventCount' | 'createdAt' | 'birthday',
@@ -672,17 +628,14 @@ export class ArtistService {
         const aCount = (a as unknown as ArtistWithEventCount).coffeeEventCount ?? 0;
         const bCount = (b as unknown as ArtistWithEventCount).coffeeEventCount ?? 0;
 
-        // 主要排序：生咖數量
         if (aCount !== bCount) {
           return sortOrder === 'desc' ? bCount - aCount : aCount - bCount;
         }
 
-        // 次要排序：生咖數量相同時，按生日排序 (生日早的在前)
         return this.compareBirthday(a, b, 'asc');
       });
     }
 
-    // 一般排序處理
     return [...artists].sort((a, b) => {
       let comparison = 0;
 
@@ -701,12 +654,10 @@ export class ArtistService {
     });
   }
 
-  // 私有方法：專門的生日排序
   private sortByBirthday(artists: Artist[], sortOrder: 'asc' | 'desc' = 'asc'): Artist[] {
     return [...artists].sort((a, b) => this.compareBirthday(a, b, sortOrder));
   }
 
-  // 有生日的排前面；都沒生日按藝名；都有生日按月日（忽略年份）
   private compareBirthday(a: Artist, b: Artist, sortOrder: 'asc' | 'desc'): number {
     if (a.birthday && !b.birthday) return -1;
     if (!a.birthday && b.birthday) return 1;
@@ -744,10 +695,7 @@ export class ArtistService {
     return { artists: items, summary, pagination };
   }
 
-  /**
-   * 取得擁有最多即將到來活動的藝人（不包含已結束的活動）
-   * @param limit 返回的藝人數量，預設 10
-   */
+  /** Artists with the most upcoming (not ended) events; limit defaults to 10 */
   async getTopArtistsByUpcomingEvents(
     limit = 10
   ): Promise<Array<Artist & { upcomingEventCount: number }>> {
@@ -765,7 +713,6 @@ export class ArtistService {
     // Shared 24h base cache: approved, not ended, corrupted datetimes already dropped.
     const upcomingEvents = await this.eventService.getApprovedActiveEventsBase();
 
-    // 計算每個藝人的即將到來活動數量
     const artistEventCount = new Map<string, number>();
     for (const event of upcomingEvents) {
       if (event.artists && Array.isArray(event.artists)) {
@@ -776,7 +723,6 @@ export class ArtistService {
       }
     }
 
-    // 取得所有有活動的藝人 ID，並按數量排序
     const sortedArtistIds = Array.from(artistEventCount.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, safeLimit)
@@ -787,7 +733,6 @@ export class ArtistService {
       return [];
     }
 
-    // 批次取得藝人詳細資料
     const artistDocs = await Promise.all(
       sortedArtistIds.map(id => withTimeoutAndRetry(() => this.collection.doc(id).get()))
     );
@@ -796,7 +741,6 @@ export class ArtistService {
     for (const doc of artistDocs) {
       if (doc.exists) {
         const artist = { id: doc.id, ...doc.data() } as Artist;
-        // 只返回 approved 狀態的藝人
         if (artist.status === 'approved') {
           result.push({
             ...artist,
@@ -809,7 +753,6 @@ export class ArtistService {
     // 依照活動數量重新排序（因為過濾掉非 approved 藝人可能影響順序）
     result.sort((a, b) => b.upcomingEventCount - a.upcomingEventCount);
 
-    // 設定 6 小時快取
     cache.set(cacheKey, result, 360, cacheVersion);
 
     return result;

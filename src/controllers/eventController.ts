@@ -18,7 +18,6 @@ type TrendingEventsQuery = z.infer<typeof eventSchemas.trending>;
 export class EventController {
   private eventService = new EventService();
 
-  // 取得活動列表（支援進階篩選和分頁）
   getActiveEvents = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const filters: EventFilterParams = {
       search: req.query.search as string,
@@ -34,7 +33,6 @@ export class EventController {
       sortOrder: req.query.sortOrder as 'asc' | 'desc' | undefined,
     };
 
-    // 檢查權限：用戶只能查看自己的投稿或公開的資料
     if (filters.createdBy && req.user) {
       if (filters.createdBy !== req.user.uid && req.user.role !== 'admin') {
         throw new AppError(403, 'FORBIDDEN', 'Permission denied');
@@ -52,7 +50,6 @@ export class EventController {
       filters.status = 'approved';
     }
 
-    // 如果有 checkFavorite=true 且用戶已登入，則傳遞 userId
     const checkFavorite = req.query.checkFavorite === 'true';
     const userId = checkFavorite && req.user ? req.user.uid : undefined;
 
@@ -60,16 +57,13 @@ export class EventController {
     res.json(result);
   };
 
-  // 取得待審核的活動（僅管理員）
   getPendingEvents = async (_req: AuthenticatedRequest, res: Response): Promise<void> => {
     const events = await this.eventService.getPendingEvents();
     res.json(events);
   };
 
-  // 取得單一活動詳情
   getEventById = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
-    // 如果用戶已登入，則傳遞 userId 以取得收藏狀態
     const userId = req.user?.uid;
     const userRole = req.user?.role;
     const event = await this.eventService.getEventById(id, userId, userRole);
@@ -81,13 +75,11 @@ export class EventController {
     res.json(event);
   };
 
-  // 新增活動
   createEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const { submitterEmail, ...eventData } = req.body;
     const userId = req.user?.uid;
     const userEmail = req.user?.email || submitterEmail || '';
 
-    // 驗證必填欄位
     const requiredFields = ['artistIds', 'title', 'location', 'datetime'];
     for (const field of requiredFields) {
       if (!eventData[field]) {
@@ -95,7 +87,6 @@ export class EventController {
       }
     }
 
-    // 驗證 artistIds 是陣列且不為空
     if (!Array.isArray(eventData.artistIds) || eventData.artistIds.length === 0) {
       throw new AppError(
         400,
@@ -110,14 +101,12 @@ export class EventController {
     res.status(201).json(toPublicEvent(event));
   };
 
-  // 編輯活動
   updateEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const updateData: UpdateEventData = req.body;
     const userId = req.user?.uid;
     const userRole = req.user?.role;
 
-    // 驗證時間資料格式（如果提供）
     if (updateData.datetime) {
       if (!updateData.datetime.start || !updateData.datetime.end) {
         res
@@ -131,14 +120,12 @@ export class EventController {
     res.json(event);
   };
 
-  // 審核通過活動（僅管理員）
   approveEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const event = await this.eventService.updateEventStatus(id, 'approved');
     res.json(event);
   };
 
-  // 拒絕活動（僅管理員）
   rejectEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const { reason } = req.body; // 從 request body 取得拒絕原因
@@ -146,7 +133,6 @@ export class EventController {
     res.json(event);
   };
 
-  // 批次審核活動（僅管理員）
   batchReviewEvents = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const { updates } = req.body;
 
@@ -155,7 +141,6 @@ export class EventController {
     res.json(events);
   };
 
-  // 刪除活動（僅管理員或活動創建者）
   deleteEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const userId = req.user?.uid;
@@ -165,7 +150,6 @@ export class EventController {
     res.json({ message: 'Event deleted successfully' });
   };
 
-  // 重新送審活動
   resubmitEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const userId = req.user?.uid;
@@ -182,7 +166,6 @@ export class EventController {
     res.json(events);
   };
 
-  // 記錄活動瀏覽量
   recordView = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     try {
       const id = req.params.id as string;
@@ -210,13 +193,11 @@ export class EventController {
     res.json(body);
   };
 
-  // 新增：地圖資料 API
   getMapData = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const params: MapDataParams = {
       status: req.query.status as 'active' | 'upcoming' | 'all',
       bounds: req.query.bounds as string,
       zoom: req.query.zoom ? parseInt(req.query.zoom as string) : undefined,
-      // 新增篩選參數
       search: req.query.search as string,
       artistId: req.query.artistId as string,
       region: req.query.region as string,

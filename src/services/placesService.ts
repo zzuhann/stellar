@@ -21,11 +21,7 @@ interface GooglePlaceDetails {
   addressComponents?: AddressComponent[];
 }
 
-/**
- * 把店名／地址文字轉成完整地點物件：Autocomplete 取第一筆建議 → Place Details 取完整資料。
- * 任何一步失敗（無 API key、無結果、API 錯誤）都回傳 null，不拋出例外——
- * 地點解析失敗只代表 parse-caption 的 `location` 欄位是 null，不影響其他欄位。
- */
+/** Autocomplete's first suggestion, then Place Details. Any failure returns null so only `location` is null. */
 export async function resolveLocation(text: string): Promise<ParsedLocation | null> {
   const apiKey = process.env.GOOGLE_MAPS_API_KEY;
   const trimmed = text.trim();

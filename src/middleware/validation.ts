@@ -5,17 +5,13 @@ import { normalizeSocialHandles } from '../utils/socialHandle';
 import { isActiveTagSlug } from '../services/venueTags';
 import { getTaipeiDateString } from '../utils/taipeiDate';
 
-// 通用驗證中間件
 export const validateRequest = (schema: { body?: ZodSchema; query?: ZodSchema }) => {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
-      // 依序驗證，遇到錯誤立即停止
       if (schema.query) {
         const parsedQuery = schema.query.parse(req.query);
         Object.assign(req.query, parsedQuery);
-        // 保留一份型別完整（已 transform/coerce）的解析結果，
-        // 讓 controller 可以直接消費 req.validatedQuery，
-        // 不用再對 req.query（Express 的 ParsedQs 型別）逐欄位 `as` 轉型。
+        // Typed (transformed/coerced) result for controllers, instead of casting req.query field by field
         req.validatedQuery = parsedQuery;
       }
 
@@ -26,7 +22,6 @@ export const validateRequest = (schema: { body?: ZodSchema; query?: ZodSchema })
       next();
     } catch (error) {
       if (error instanceof ZodError) {
-        // 只取第一個錯誤
         const firstError = error.issues[0];
 
         return res.status(400).json({
@@ -44,9 +39,7 @@ export const validateRequest = (schema: { body?: ZodSchema; query?: ZodSchema })
   };
 };
 
-// Firestore 文件 id：this.collection.doc() 產生的自動 id 固定是 20 碼英數字，
-// 這裡放寬到含 -_ 保留彈性，但排除 / 等會被誤判為 Firestore path 分隔符的字元，
-// 避免帶 "/" 的畸形 id 一路穿過 schema 驗證，直到 Firestore 查詢時才炸成未預期的 500
+// Auto ids are 20 alphanumerics; allow -_ but reject "/" so a malformed id can't reach Firestore as a path and 500
 const firestoreDocIdSchema = (label: string) =>
   z
     .string()
@@ -96,7 +89,6 @@ const submitterEmailSchema = z.preprocess(
   z.string().email('信箱格式不正確').max(254, '信箱不能超過 254 個字').optional()
 );
 
-// Artist 相關的 schema
 export const artistSchemas = {
   // Repeated ?search= arrives as an array and crashed the service's toLowerCase()
   listQuery: z.object({
@@ -180,8 +172,6 @@ export const artistSchemas = {
     })
     .superRefine(refineBatchReviewUpdates('artistId')),
 };
-
-// Venue 相關的 schema
 
 const venueRegionEnum = z.preprocess(
   val => (typeof val === 'string' ? val.replace(/臺/g, '台') : val),
@@ -495,9 +485,7 @@ const venuePageQuerySchema = z.preprocess(value => {
 // 兩種型態都要能吃到既有的 venueRegionEnum（含「臺」→「台」正規化與合法地區檢查）
 const venueRegionQuerySchema = z.union([venueRegionEnum, z.array(venueRegionEnum)]).optional();
 
-// GET /venues 的 lat/lng（sort=distance 時使用）：不能直接用 z.coerce.number() 包，
-// 因為 Number('') / Number('   ') 會得到 0 而不是 NaN，會讓空字串座標被誤判為合法的
-// 「緯度/經度 0 度」。先用 z.string().trim().min(1) 擋掉空字串/純空白字串，再轉數字並做範圍檢查。
+// Number('') is 0, which would pass as a valid 0-degree coordinate; reject blank strings before converting
 const venueLatQuerySchema = z
   .string()
   .trim()
@@ -714,7 +702,6 @@ export const venueSchemas = {
   }),
 };
 
-// Event 相關的 schema
 const firestoreTimestampSchema = z.object({
   _seconds: z.number(),
   _nanoseconds: z.number(),
@@ -871,7 +858,6 @@ export const eventSchemas = {
     .superRefine(refineBatchReviewUpdates('eventId')),
 };
 
-// Import（貼文半自動匯入）相關的 schema
 export const importSchemas = {
   parseCaption: z.object({
     caption: z.string().min(1, '請輸入貼文文案').max(5000, '文案內容過長'),
@@ -881,7 +867,6 @@ export const importSchemas = {
   }),
 };
 
-// Admin 相關的 schema
 export const adminSchemas = {
   listQuery: z.object({
     search: z.string().optional(),

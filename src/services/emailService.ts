@@ -28,7 +28,6 @@ function sendEmail(payload: Parameters<Resend['emails']['send']>[0]) {
 
 const FROM = 'STELLAR <noreply@stellar-zone.com>';
 
-// 白名單：這些 email 不寄送通知信（用逗號分隔）
 const emailWhitelist = new Set(
   (process.env.EMAIL_WHITELIST || '')
     .split(',')
@@ -36,12 +35,9 @@ const emailWhitelist = new Set(
     .filter(Boolean)
 );
 
-// 管理員通知信箱：新投稿時通知此信箱
 const adminNotifyEmail = process.env.ADMIN_NOTIFY_EMAIL || '';
 
-/**
- * 檢查 email 是否在白名單中（不需要寄信）
- */
+/** Whitelisted addresses get no mail */
 function isWhitelisted(email: string): boolean {
   return emailWhitelist.has(email.toLowerCase());
 }
@@ -169,10 +165,7 @@ interface EventApprovalEmailData {
   events: Array<{ id: string; title: string }>;
 }
 
-/**
- * 發送藝人審核通過通知信
- * 如果同一 email 有多個 artist 通過，會合併成一封信
- */
+/** One mail per email, even when several artists were approved */
 export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Promise<void> {
   if (!hasResendKey) {
     console.warn('RESEND_API_KEY not configured, skipping email');
@@ -181,18 +174,15 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
 
   const { email, displayName, artistNames } = data;
 
-  // 白名單檢查
   if (isWhitelisted(email)) return;
 
   const userName = escapeHtml(displayName || '親愛的用戶');
   const isSingle = artistNames.length === 1;
 
-  // 主旨
   const subject = isSingle
     ? `[STELLAR] 你投稿的藝人「${artistNames[0]}」 已通過審核 ✨🧚🏻`
     : `[STELLAR] 你投稿的藝人已通過審核 ✨🧚🏻`;
 
-  // 內文中的藝人名稱
   const artistNamesText = artistNames.map(escapeHtml).join('、');
   const pronoun = isSingle ? ` ${escapeHtml(artistNames[0])} ` : '他們';
 
@@ -213,10 +203,7 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
   );
 }
 
-/**
- * 批次發送藝人審核通過通知信
- * 自動按 email 分組，同一 email 只寄一封信
- */
+/** Batch variant: groups by email so each address gets one mail */
 export async function sendArtistApprovalEmails(
   artists: Array<{
     createdByEmail?: string;
@@ -230,7 +217,6 @@ export async function sendArtistApprovalEmails(
     return;
   }
 
-  // 按 email 分組
   const emailGroups = groupByEmail(
     artists,
     a => a.createdByEmail,
@@ -238,7 +224,6 @@ export async function sendArtistApprovalEmails(
     (group, a) => group.artistNames.push(a.stageName)
   );
 
-  // 發送郵件
   for (const [email, { artistNames, userId }] of emailGroups) {
     const displayName = await getUserDisplayName(userId);
     await sendArtistApprovalEmail({
@@ -249,10 +234,7 @@ export async function sendArtistApprovalEmails(
   }
 }
 
-/**
- * 發送活動審核通過通知信
- * 如果同一 email 有多個 event 通過，會合併成一封信
- */
+/** One mail per email, even when several events were approved */
 export async function sendEventApprovalEmail(data: EventApprovalEmailData): Promise<void> {
   if (!hasResendKey) {
     console.warn('RESEND_API_KEY not configured, skipping email');
@@ -261,18 +243,14 @@ export async function sendEventApprovalEmail(data: EventApprovalEmailData): Prom
 
   const { email, displayName, events } = data;
 
-  // 白名單檢查
   if (isWhitelisted(email)) return;
 
   const userName = escapeHtml(displayName || '親愛的用戶');
 
-  // 主旨（統一不列活動名稱）
   const subject = `[STELLAR] 你投稿的活動已通過審核 ✨🧚🏻`;
 
-  // 內文中的活動名稱
   const eventTitlesText = events.map(e => escapeHtml(e.title)).join('、');
 
-  // 活動連結列表
   const eventLinks = events
     .map(
       e =>
@@ -295,10 +273,7 @@ export async function sendEventApprovalEmail(data: EventApprovalEmailData): Prom
   );
 }
 
-/**
- * 批次發送活動審核通過通知信
- * 自動按 email 分組，同一 email 只寄一封信
- */
+/** Batch variant: groups by email so each address gets one mail */
 export async function sendEventApprovalEmails(
   events: Array<{
     id: string;
@@ -313,7 +288,6 @@ export async function sendEventApprovalEmails(
     return;
   }
 
-  // 按 email 分組
   const emailGroups = groupByEmail(
     events,
     e => e.createdByEmail,
@@ -321,7 +295,6 @@ export async function sendEventApprovalEmails(
     (group, e) => group.events.push({ id: e.id, title: e.title })
   );
 
-  // 發送郵件
   for (const [email, { events: eventList, userId }] of emailGroups) {
     const displayName = await getUserDisplayName(userId);
     await sendEventApprovalEmail({
@@ -332,10 +305,7 @@ export async function sendEventApprovalEmails(
   }
 }
 
-/**
- * 通知管理員有新的藝人投稿
- * 如果投稿者在白名單中，則不寄送通知
- */
+/** Notify the admin of a new artist submission, unless the submitter is whitelisted */
 export async function sendArtistSubmissionNotification(
   submitterEmail: string | undefined,
   artistName: string
@@ -344,7 +314,6 @@ export async function sendArtistSubmissionNotification(
     return;
   }
 
-  // 白名單的人投稿不通知管理員
   if (submitterEmail && isWhitelisted(submitterEmail)) return;
 
   const submitterInfo = submitterEmail || '匿名用戶';
@@ -364,11 +333,7 @@ export async function sendArtistSubmissionNotification(
 
 const CONTACT_RECEIVER = 'stellar.taiwan.2025@gmail.com';
 
-/**
- * 聯絡表單送出後：
- * 1. 寄表單內容給 STELLAR 信箱（失敗則丟錯）
- * 2. 寄確認信給使用者（失敗只記錄並回報 Sentry）
- */
+/** Forward the form to the STELLAR inbox (throws on failure), then confirm to the user (failure only logged) */
 export async function sendContactNotification(data: {
   name: string;
   email: string;
@@ -410,10 +375,7 @@ export async function sendContactNotification(data: {
   );
 }
 
-/**
- * 通知管理員有新的活動投稿
- * 如果投稿者在白名單中，則不寄送通知
- */
+/** Notify the admin of a new event submission, unless the submitter is whitelisted */
 export async function sendEventSubmissionNotification(
   submitterEmail: string | undefined,
   eventTitle: string
@@ -422,7 +384,6 @@ export async function sendEventSubmissionNotification(
     return;
   }
 
-  // 白名單的人投稿不通知管理員
   if (submitterEmail && isWhitelisted(submitterEmail)) {
     return;
   }

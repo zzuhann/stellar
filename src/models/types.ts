@@ -78,7 +78,6 @@ export interface User {
   createdAt: Timestamp;
 }
 
-// 更新用戶資料
 export interface UpdateUserData {
   displayName?: string;
 }
@@ -92,7 +91,6 @@ export interface CreateArtistData {
   profileImage?: string; // 照片 URL（可選）
 }
 
-// 編輯藝人資料
 export interface UpdateArtistData {
   stageName?: string; // 英文藝名
   stageNameZh?: string; // 中文藝名（可選）
@@ -102,7 +100,6 @@ export interface UpdateArtistData {
   profileImage?: string; // 照片 URL（可選）
 }
 
-// 管理員審核時的更新資料
 export interface AdminArtistUpdate {
   groupNames?: string[]; // 管理員可以在審核通過時設定團名列表
 }
@@ -174,7 +171,6 @@ export interface VenueSubmissionRecord {
   confirmedAt: Timestamp | null;
 }
 
-// 場地卡片（列表頁回傳，不含 eventRefs）
 export interface Venue {
   id: string;
   name: string;
@@ -358,7 +354,6 @@ export interface VenueBatchStatusItem {
   status: 'active' | 'inactive';
 }
 
-// 藝人篩選參數
 export interface ArtistFilterParams {
   status?: 'approved' | 'pending' | 'rejected'; // 狀態篩選
   createdBy?: string; // 創建者篩選
@@ -404,7 +399,6 @@ export interface CreateEventData {
   source?: EventSource;
 }
 
-// 編輯活動資料（不包含 artistIds）
 export interface UpdateEventData {
   title?: string;
   description?: string;
@@ -436,9 +430,7 @@ export interface UpdateEventData {
   untilGone?: boolean; // false clears it
 }
 
-// 新增篩選參數介面
 export interface EventFilterParams {
-  // 篩選參數
   search?: string; // 搜尋標題、藝人名稱、地址、描述
   artistId?: string; // 特定藝人ID
   status?: 'pending' | 'approved' | 'rejected'; // 審核狀態
@@ -447,11 +439,9 @@ export interface EventFilterParams {
   startTimeFrom?: string; // 開始時間範圍（從）
   startTimeTo?: string; // 開始時間範圍（到）
 
-  // 分頁參數
   page?: number; // 頁數，預設1
   limit?: number; // 每頁筆數，預設50
 
-  // 排序參數
   sortBy?: 'title' | 'startTime' | 'createdAt'; // 排序方式
   sortOrder?: 'asc' | 'desc'; // 排序順序，預設 desc
 }
@@ -480,18 +470,15 @@ export interface EventsResponse {
   };
 }
 
-// 地圖資料參數
 export interface MapDataParams {
   status?: 'active' | 'upcoming' | 'all'; // 預設 'active'
   bounds?: string; // "lat1,lng1,lat2,lng2" 地圖邊界（可選）
   zoom?: number; // 縮放等級
-  // 新增篩選參數
   search?: string; // 搜尋標題、藝人名稱、地址、描述
   artistId?: string; // 特定藝人ID
   region?: string; // 地區名稱（台北市、新北市等）
 }
 
-// 地圖資料回應格式
 export interface MapDataResponse {
   events: {
     id: string;
@@ -513,7 +500,6 @@ export interface MapDataResponse {
   total: number;
 }
 
-// 用戶投稿列表：單一資源統計（僅該資源）
 interface UserSubmissionResourceSummary {
   total: number;
   pending: number;
@@ -539,7 +525,6 @@ export interface UserSubmissionsArtistsListResponse {
   pagination: UserSubmissionsPagination;
 }
 
-// 用戶收藏
 export interface UserFavorite {
   id: string;
   userId: string;
@@ -547,7 +532,6 @@ export interface UserFavorite {
   createdAt: Timestamp;
 }
 
-// 收藏篩選參數
 export interface FavoriteFilterParams {
   sort?: 'favoritedAt' | 'startTime';
   sortOrder?: 'asc' | 'desc';
@@ -557,7 +541,6 @@ export interface FavoriteFilterParams {
   limit?: number;
 }
 
-// 收藏列表回應格式
 export interface FavoritesResponse {
   favorites: Array<{
     favorite: UserFavorite;
@@ -588,7 +571,6 @@ export interface ReservationEventsResponse {
   total: number;
 }
 
-// 帶有收藏狀態的活動
 export interface CoffeeEventWithFavorite extends CoffeeEvent {
   isFavorited?: boolean;
 }

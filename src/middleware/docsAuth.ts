@@ -9,7 +9,6 @@ const sendUnauthorized = (res: Response): void => {
 };
 
 export const requireDocsAuth = (req: Request, res: Response, next: NextFunction): void => {
-  // 本地開發不設限
   if (process.env.NODE_ENV !== 'production') {
     next();
     return;

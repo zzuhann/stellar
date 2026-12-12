@@ -7,12 +7,10 @@ import { toPublicArtist, toPublicArtists } from '../utils/artistSanitizer';
 export class ArtistController {
   private artistService = new ArtistService();
 
-  // 取得藝人列表（支援進階篩選）
   getAllArtists = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const { status, createdBy, birthdayStartDate, birthdayEndDate, search, sortBy, sortOrder } =
       req.query;
 
-    // 建構篩選參數
     const filters: ArtistFilterParams = {
       status: status as 'approved' | 'pending' | 'rejected' | undefined,
       createdBy: createdBy as string | undefined,
@@ -21,7 +19,6 @@ export class ArtistController {
       sortOrder: sortOrder as 'asc' | 'desc' | undefined,
     };
 
-    // 處理生日週篩選
     if (birthdayStartDate && birthdayEndDate) {
       filters.birthdayWeek = {
         startDate: birthdayStartDate as string,
@@ -29,7 +26,6 @@ export class ArtistController {
       };
     }
 
-    // 檢查權限：用戶只能查看自己的投稿或公開的資料
     if (filters.createdBy && req.user) {
       if (filters.createdBy !== req.user.uid && req.user.role !== 'admin') {
         throw new AppError(403, 'FORBIDDEN', 'Permission denied');
@@ -47,7 +43,6 @@ export class ArtistController {
       filters.status = 'approved';
     }
 
-    // 統一使用 getArtistsWithFilters（已包含統計資料）
     const artists = await this.artistService.getArtistsWithFilters(filters);
 
     // 管理員或查詢自己投稿（createdBy 已通過上方權限檢查）屬於已授權讀取，
@@ -57,7 +52,6 @@ export class ArtistController {
     res.json(isAuthorizedForFullData ? artists : toPublicArtists(artists));
   };
 
-  // 新增藝人
   createArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const { stageName, stageNameZh, groupNames, realName, birthday, profileImage, submitterEmail } =
       req.body;
@@ -87,7 +81,6 @@ export class ArtistController {
     res.status(201).json(publicArtist);
   };
 
-  // 審核藝人（僅管理員）
   reviewArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const { status, reason, adminUpdate } = req.body;
@@ -100,7 +93,6 @@ export class ArtistController {
     res.json(artist);
   };
 
-  // 審核通過藝人（僅管理員）
   approveArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const { adminUpdate } = req.body; // 支援管理員更新團名
@@ -113,7 +105,6 @@ export class ArtistController {
     res.json(artist);
   };
 
-  // 批次審核藝人（僅管理員）- 支援個別團名更新
   batchReviewArtists = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const { updates } = req.body;
 
@@ -122,7 +113,6 @@ export class ArtistController {
     res.json(artists);
   };
 
-  // 拒絕藝人（僅管理員）
   rejectArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const { reason } = req.body; // 從 request body 取得拒絕原因
@@ -130,7 +120,6 @@ export class ArtistController {
     res.json(artist);
   };
 
-  // 取得單一藝人詳情
   getArtistById = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const artist = await this.artistService.getArtistById(id);
@@ -139,15 +128,12 @@ export class ArtistController {
       throw new AppError(404, 'ARTIST_NOT_FOUND', 'Artist not found');
     }
 
-    // 管理員或本人查詢自己投稿的藝人屬於已授權讀取，保留 createdBy/createdByEmail/rejectedReason；
-    // 其餘（未登入或查他人）一律過濾，比照 getAllArtists 的授權判斷模式。
-    // !!artist.createdBy 防止兩邊都是 undefined（缺 createdBy 的舊資料 x 未登入請求）誤判為本人
+    // Admin or owner keeps private fields; !!createdBy stops legacy docs without it matching an anonymous request
     const isAuthorizedForFullData =
       req.user?.role === 'admin' || (!!artist.createdBy && artist.createdBy === req.user?.uid);
     res.json(isAuthorizedForFullData ? artist : toPublicArtist(artist));
   };
 
-  // 編輯藝人
   updateArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const { stageName, stageNameZh, groupNames, realName, birthday, profileImage } = req.body;
@@ -171,7 +157,6 @@ export class ArtistController {
     res.json(artist);
   };
 
-  // 重新送審藝人
   resubmitArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const userId = req.user.uid;
@@ -180,14 +165,12 @@ export class ArtistController {
     res.json(artist);
   };
 
-  // 刪除藝人（僅管理員）
   deleteArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;
     await this.artistService.deleteArtist(id);
     res.json({ message: 'Artist deleted successfully' });
   };
 
-  // 取得擁有最多即將到來活動的藝人
   getTopArtists = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const limitParam = req.query.limit;
     const limit = limitParam ? parseInt(limitParam as string, 10) : 10;

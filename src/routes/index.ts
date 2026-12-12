@@ -14,7 +14,6 @@ import { hasR2Config } from '../config/r2-client';
 
 const router = Router();
 
-// 健康檢查端點（不需要 Firebase）
 router.get('/health', (_req, res) => {
   res.json({
     status: 'OK',
@@ -31,16 +30,12 @@ router.get('/health', (_req, res) => {
   });
 });
 
-// 聯絡表單（不需要 Firebase）
 router.use('/contact', contactRoutes);
 
-// Google Places API 路由（不需要 Firebase）
 router.use('/places', placesRoutes);
 
-// R2 圖片上傳路由（不需要 Firebase）
 router.use('/images', imageRoutes);
 
-// Firebase 配置完成，啟用完整路由
 if (hasFirebaseConfig) {
   router.use('/artists', artistRoutes);
   router.use('/events', eventRoutes);

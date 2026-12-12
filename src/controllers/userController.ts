@@ -20,7 +20,6 @@ export class UserController {
   private eventService = new EventService();
   private artistService = new ArtistService();
 
-  // 更新用戶資料
   updateUserProfile = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const { displayName } = req.body;
@@ -56,7 +55,6 @@ export class UserController {
 
   // ==================== 收藏相關 ====================
 
-  // 取得收藏列表
   getFavorites = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const filters: FavoriteFilterParams = {
@@ -72,7 +70,6 @@ export class UserController {
     res.json(result);
   };
 
-  // 新增收藏
   addFavorite = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const { eventId } = req.body;
@@ -90,7 +87,6 @@ export class UserController {
     res.status(201).json(favorite);
   };
 
-  // 取消收藏
   removeFavorite = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const eventId = req.params.eventId as string;
@@ -99,7 +95,6 @@ export class UserController {
     res.json({ message: 'Favorite removed successfully' });
   };
 
-  // 檢查是否已收藏
   checkFavorite = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const eventId = req.params.eventId as string;

@@ -6,7 +6,6 @@ import { validateRequest, artistSchemas } from '../middleware/validation';
 const router = Router();
 const artistController = new ArtistController();
 
-// 公開路由
 router.get(
   '/',
   optionalAuthenticate,
@@ -19,7 +18,6 @@ router.get('/top', artistController.getTopArtists);
 
 router.get('/:id', optionalAuthenticate, artistController.getArtistById);
 
-// 需要登入的路由
 router.post(
   '/',
   authenticateToken,

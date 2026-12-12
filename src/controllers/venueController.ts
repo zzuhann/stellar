@@ -16,9 +16,7 @@ import { dedupView } from '../utils/dedupView';
 import { AppError } from '../utils/AppError';
 import { VENUE_TAG_GROUPS, VENUE_TAGS } from '../constants/venueTags';
 
-// req.validatedQuery 在 route 層由 validateRequest({ query: venueSchemas.getVenues })
-// 寫入，已完成格式驗證與型別轉換（limit/page 已是 number、region 已正規化為合法地區）；
-// 這裡用同一份 schema 推導型別，而不是對 req.query（Express 的 ParsedQs）逐欄位 `as` 轉型。
+// req.validatedQuery is already parsed/coerced by validateRequest; infer its type from the same schema
 type GetVenuesQuery = z.infer<typeof venueSchemas.getVenues>;
 
 // Dictionary is a constant; build the public shape once
@@ -48,9 +46,7 @@ export class VenueController {
     res.json(PUBLIC_TAG_DICTIONARY);
   };
 
-  // 注意：region/capacityRange/search/sort/limit/page/status 的格式驗證
-  // 由 route 層的 validateRequest({ query: venueSchemas.getVenues }) 保證，
-  // 這裡只做「已驗證資料 → VenueFilterParams」的映射與業務規則（非格式）判斷。
+  // Format validation lives in the route's validateRequest; this only maps to VenueFilterParams and applies business rules
   getVenues = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const { region, capacityRange, search, sort, status, limit, page, lat, lng } =
       (req.validatedQuery as GetVenuesQuery | undefined) ?? {};

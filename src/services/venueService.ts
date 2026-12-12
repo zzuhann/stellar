@@ -73,7 +73,7 @@ export const computeViewCap = (recentViewsAll: number[]): number => {
 export const computeViewScore = (recentViews: number, viewCap: number): number =>
   Math.min(recentViews, viewCap) / viewCap;
 
-// 未滿 6 週（8-2）滿分 1；6-8 週線性降到 0；超過 8 週（含）為 0
+// Full score under 6 weeks old, linear decay to 0 by 8 weeks
 export const computeNewVenueScore = (weeksSinceCreated: number): number =>
   clamp((NEW_VENUE_PROTECTION_WEEKS - weeksSinceCreated) / NEW_VENUE_DECAY_WEEKS, 0, 1);
 
@@ -87,11 +87,7 @@ export const computeCompositeScore = (
   computeViewScore(recentViews, viewCap) * WEIGHT_VIEWS +
   computeNewVenueScore(weeksSinceCreated) * WEIGHT_NEW_VENUE;
 
-/**
- * For each venue, counts distinct ISO weeks (UTC) among its approved events whose
- * datetime.start falls within the last ACTIVE_WEEKS_WINDOW weeks. Events that are
- * missing (deleted doc), not approved, or outside the window are silently skipped.
- */
+/** Distinct ISO weeks (UTC) of each venue's approved events starting within ACTIVE_WEEKS_WINDOW; missing/unapproved/out-of-window events are skipped */
 export function computeActiveWeeks(
   refsByVenue: Map<string, DocumentReference[]>,
   eventDocs: DocumentSnapshot<DocumentData>[]
@@ -168,9 +164,7 @@ export class VenueService {
 
   private mapDocToVenue(doc: QueryDocumentSnapshot<DocumentData>): Venue {
     const d = doc.data();
-    // 任一邊缺值（null/undefined/字串/NaN）→ 兩邊都設為 0，與 isMissingVenueCoords
-    // 的「兩者同時為 0 視為缺座標」判定一致，避免單側缺值被誤判成有效座標。
-    // 見 src/utils/geo.ts 的 toValidVenueCoords。
+    // One side missing zeroes both, matching isMissingVenueCoords (see utils/geo.ts toValidVenueCoords)
     const { lat, lng } = toValidVenueCoords(d.lat, d.lng);
     return {
       id: doc.id,
@@ -252,12 +246,7 @@ export class VenueService {
     );
   }
 
-  /**
-   * Single range query over venueViewDaily for the last VIEW_WINDOW_DAYS days,
-   * aggregated in memory by venueId. Not per-venue — see design-backend.md
-   * 「瀏覽數滾動窗口計算」。Cold start (empty collection) resolves to an empty map,
-   * which callers treat as 0 views per venue — never falls back to viewCount.
-   */
+  // One range query over venueViewDaily aggregated by venueId; an empty collection means 0 views, never viewCount
   private async fetchRecentViewsByVenue(): Promise<Map<string, number>> {
     const cutoffDateStr = formatUtcDate(
       new Date(Date.now() - VIEW_WINDOW_DAYS * 24 * 60 * 60 * 1000)
@@ -488,10 +477,7 @@ export class VenueService {
       viewCount: FieldValue.increment(1),
     });
 
-    // 新增：寫入當日 bucket，供近 90 天滾動窗口聚合使用。set(..., { merge: true }) 搭配
-    // FieldValue.increment 是 atomic write：doc 不存在時建立並設為 1，存在時原子遞增，
-    // 不會有 read-then-write race condition。dedup 在 controller 層完成（見
-    // venueController.ts 的 venue_view_dedup cache key），這裡不重複處理。
+    // Daily bucket for the rolling window; merge + increment is atomic. Dedup happens in the controller.
     const dateStr = formatUtcDate(new Date());
     const bucketRef = db!.collection('venueViewDaily').doc(`${id}_${dateStr}`);
     await bucketRef.set(
@@ -613,10 +599,7 @@ export class VenueService {
     return true;
   }
 
-  /**
-   * Called when a venue is approved. Backfills eventRefs on the venue
-   * and venueId on all approved coffeeEvents sharing the same place_id.
-   */
+  // On approval: backfill eventRefs on the venue and venueId on approved events with the same placeId
   private async onVenueApproved(venueId: string, placeId: string): Promise<void> {
     if (!hasFirebaseConfig || !db) return;
 
@@ -633,11 +616,7 @@ export class VenueService {
     this.invalidateVenueList();
   }
 
-  /**
-   * Batch review: transitions pending venues to active or rejected.
-   * Only processes venues with status === 'pending'; others are skipped.
-   * Returns the number of venues actually processed.
-   */
+  // pending -> active/rejected only; other venues are skipped. Returns the processed count.
   async batchReview(updates: VenueBatchReviewItem[]): Promise<number> {
     this.checkFirebaseConfig();
 
@@ -668,11 +647,7 @@ export class VenueService {
     return processed;
   }
 
-  /**
-   * Batch status toggle: switches active venues to inactive or vice versa.
-   * Only accepts 'active' or 'inactive'; other values are rejected upstream.
-   * Returns the number of venues actually updated.
-   */
+  // Toggles active <-> inactive (other values are rejected upstream). Returns the updated count.
   async batchStatus(updates: VenueBatchStatusItem[]): Promise<number> {
     this.checkFirebaseConfig();
 
@@ -736,9 +711,7 @@ export class VenueService {
       return sampled.slice(0, sampleSize).map(v => toPublicVenue(v, today));
     }
 
-    // 未帶 sort 時預設套用綜合排序（Phase 2.8 新預設，取代舊有的「回退到 Firestore
-    // orderBy('eventCount') 基礎順序」行為）。明確帶 sort=eventCount 時維持現況：
-    // 不重新排序，沿用 fetchAll() 內 Firestore orderBy('eventCount','desc') 的既有順序。
+    // No sort means composite; sort=eventCount keeps fetchAll()'s Firestore order
     const effectiveSort = sort ?? 'composite';
 
     if (effectiveSort === 'composite') {
@@ -752,9 +725,7 @@ export class VenueService {
         return bMs - aMs;
       });
     } else if (sort === 'distance' && userCoords) {
-      // 距離只用來排序、不寫回 venue 物件、不進 response——response 形狀與其他排序模式
-      // 完全一致，用 id -> distance 的 Map 存排序期間的計算結果即可，不需要之後再從
-      // 回傳物件裡 strip 掉。缺座標場地距離為 undefined，排序時一律排在最後。
+      // Distance only orders results (kept in a Map, never on the venue); venues without coordinates sort last
       const distanceByVenueId = new Map<string, number | undefined>();
       venues.forEach(v => {
         distanceByVenueId.set(
@@ -779,9 +750,7 @@ export class VenueService {
       });
     }
 
-    // Fallback shape mirrors AdminService.resolvePagination, but limit is intentionally
-    // NOT capped here — the public /venues SSR page needs a large limit to fetch the
-    // full active set for its region-chip dropdown.
+    // Like AdminService.resolvePagination but limit is uncapped: the public SSR page needs the full active set
     const resolvedPage = Math.max(1, page ?? 1);
     const resolvedLimit = Math.max(1, limit ?? 20);
     const skip = (resolvedPage - 1) * resolvedLimit;
