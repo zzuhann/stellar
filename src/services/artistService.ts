@@ -37,6 +37,7 @@ export class ArtistService {
   private invalidateArtistLists(): void {
     cache.delete('artists:approved');
     cache.clearPattern('artists:filters:');
+    cache.clearPattern('artists:status:');
     cache.clearPattern('admin:artists:');
   }
 
@@ -99,6 +100,7 @@ export class ArtistService {
 
     await withTimeoutAndRetry(() => docRef.set(newArtist));
 
+    cache.clearPattern('artists:status:pending');
     cache.clearPattern('artists:filters:');
     cache.clearPattern('admin:artists:');
 
@@ -304,6 +306,8 @@ export class ArtistService {
     await withTimeoutAndRetry(() => batch.commit());
 
     this.invalidateArtistLists();
+    cache.delete('artists:pending');
+    cache.delete('artists:rejected');
 
     for (const artist of allArtistsData) {
       cache.delete(`artist:${artist.id}`);
@@ -369,6 +373,7 @@ export class ArtistService {
 
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
+    cache.delete('artists:pending');
     this.invalidateArtist(artistId, existingData?.slug);
 
     if (existingData?.createdByEmail) {

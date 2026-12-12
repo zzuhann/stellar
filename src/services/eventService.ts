@@ -119,6 +119,7 @@ export class EventService {
 
   private invalidateEventLists(): void {
     cache.clearPattern('events:');
+    cache.clearPattern('map-data:');
     cache.clearPattern('admin:events:');
   }
 
@@ -583,6 +584,10 @@ export class EventService {
     await withTimeoutAndRetry(() => docRef.set(newEvent));
 
     this.invalidateEventLists();
+    eventData.artistIds.forEach((artistId: string) => {
+      cache.delete(`artist:${artistId}:eventCount`);
+    });
+    cache.clearPattern('artists:stats:');
 
     sendEventSubmissionNotification(userEmail || undefined, eventData.title).catch(err => {
       console.error('[email] event submission notification error:', err);
@@ -664,6 +669,13 @@ export class EventService {
     cache.clearPattern('favorites:');
     // Top artists counts approved, not-ended events, so only a date change on one can shift it.
     if (updateData.datetime && eventData.status === 'approved') cache.clearPattern('artists:top:');
+
+    if (eventData?.artists && Array.isArray(eventData.artists)) {
+      eventData.artists.forEach((artist: { id: string }) => {
+        cache.delete(`artist:${artist.id}:eventCount`);
+      });
+      cache.clearPattern('artists:stats:');
+    }
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
     return toPublicEvent({

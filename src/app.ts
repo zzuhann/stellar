@@ -50,6 +50,9 @@ app.use(
 // Rate Limiting - 放寬限制以避免正常使用受阻
 app.use(makeLimiter(1000, 'requests'));
 
+// Places autocomplete is called often; its own counter also keeps RateLimit-* headers at 2000 for /api/places
+app.use('/api/places', makeLimiter(2000, 'places requests'));
+
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',

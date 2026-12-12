@@ -34,6 +34,15 @@ export class ImageController {
   };
 
   getServiceStatus = (_req: AuthenticatedRequest, res: Response): void => {
-    res.json(this.imageService.getServiceStatus());
+    try {
+      const status = this.imageService.getServiceStatus();
+      res.json(status);
+    } catch {
+      res.status(500).json({
+        available: false,
+        message: 'Service check failed',
+        code: 'SERVICE_UNAVAILABLE',
+      });
+    }
   };
 }
