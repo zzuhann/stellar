@@ -154,7 +154,7 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
   </div>
 ${surveyBlock(
   [
-    '想聽你分享你參加或是舉辦生日應援的經驗～！',
+    '想聽你分享參加或是舉辦生日應援的經驗～！',
     '花 3 分鐘填寫這份小問卷，讓 STELLAR 因為你成為更讚的平台！',
   ],
   '藝人通過信'
