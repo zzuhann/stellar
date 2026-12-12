@@ -165,7 +165,7 @@ ${surveyBlock(
     <p>
       Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
       Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
+      Email: <a href="mailto:contact@stellar-zone.com">contact@stellar-zone.com</a>
     </p>
     <p>STELLAR 生咖地圖平台團隊</p>
   </div>
@@ -320,7 +320,7 @@ ${surveyBlock(
     <p>
       Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
       Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
+      Email: <a href="mailto:contact@stellar-zone.com">contact@stellar-zone.com</a>
     </p>
     <p>STELLAR 生咖地圖平台團隊</p>
   </div>
@@ -499,7 +499,7 @@ export async function sendContactNotification(data: {
     <p>
       Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
       Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
+      Email: <a href="mailto:contact@stellar-zone.com">contact@stellar-zone.com</a>
     </p>
     <p>STELLAR 生咖地圖平台團隊</p>
   </div>
@@ -681,7 +681,7 @@ ${contentHtml}
     <p>
       Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
       Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
+      Email: <a href="mailto:contact@stellar-zone.com">contact@stellar-zone.com</a>
     </p>
     <p>STELLAR 生咖地圖平台團隊</p>
   </div>
