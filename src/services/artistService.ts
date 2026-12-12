@@ -49,6 +49,18 @@ export class ArtistService {
     );
   }
 
+  private invalidateArtistLists(): void {
+    cache.delete('artists:approved');
+    cache.clearPattern('artists:filters:');
+    cache.clearPattern('admin:artists:');
+  }
+
+  private invalidateArtist(artistId: string, slug?: string): void {
+    this.invalidateArtistLists();
+    cache.delete(`artist:${artistId}`);
+    if (slug) cache.delete(`artist:slug:${slug}`);
+  }
+
   private generateSlugFromName(stageName: string): string {
     return stageName
       .toLowerCase()
@@ -159,13 +171,7 @@ export class ArtistService {
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
     // 清除相關快取
-    cache.delete('artists:approved');
-    cache.delete(`artist:${artistId}`);
-    if (artistData.slug) cache.delete(`artist:slug:${artistData.slug}`);
-    // 清除篩選快取（因為藝人狀態改變會影響篩選結果）
-    cache.clearPattern('artists:filters:');
-    // 清除狀態快取（因為藝人狀態改變會影響狀態查詢結果）
-    cache.clearPattern('admin:artists:');
+    this.invalidateArtist(artistId, artistData.slug);
 
     // Status is persisted; send now so later steps failing cannot drop the mail
     if (artistData.createdByEmail) {
@@ -256,13 +262,7 @@ export class ArtistService {
     );
 
     // 清除相關快取
-    cache.delete('artists:approved');
-    cache.delete(`artist:${artistId}`);
-    if (existingData?.slug) cache.delete(`artist:slug:${existingData.slug}`);
-    // 清除篩選快取（因為藝人資料改變會影響篩選結果）
-    cache.clearPattern('artists:filters:');
-    // 清除狀態快取（因為藝人資料改變會影響狀態查詢結果）
-    cache.clearPattern('admin:artists:');
+    this.invalidateArtist(artistId, existingData?.slug);
     // 注意：藝人資料改變不會影響統計結果，所以不需要清除統計快取
 
     // 返回更新的欄位和 ID
@@ -342,11 +342,7 @@ export class ArtistService {
     await withTimeoutAndRetry(() => batch.commit());
 
     // 清除相關快取
-    cache.delete('artists:approved');
-    // 清除篩選快取（因為藝人狀態改變會影響篩選結果）
-    cache.clearPattern('artists:filters:');
-    // 清除狀態快取（因為藝人狀態改變會影響狀態查詢結果）
-    cache.clearPattern('admin:artists:');
+    this.invalidateArtistLists();
     // 注意：藝人狀態改變不會影響統計結果，所以不需要清除統計快取
 
     // 清除相關藝人的個別快取
@@ -421,13 +417,7 @@ export class ArtistService {
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
     // 清除相關快取
-    cache.delete('artists:approved');
-    cache.delete(`artist:${artistId}`);
-    if (existingData?.slug) cache.delete(`artist:slug:${existingData.slug}`);
-    // 清除篩選快取（因為藝人狀態改變會影響篩選結果）
-    cache.clearPattern('artists:filters:');
-    // 清除狀態快取（因為藝人狀態改變會影響狀態查詢結果）
-    cache.clearPattern('admin:artists:');
+    this.invalidateArtist(artistId, existingData?.slug);
     // 注意：resubmit 不會影響已審核藝人的統計，所以不需要清除統計快取
 
     // 通知管理員有重新送審（非同步，不阻塞回應）
@@ -466,13 +456,7 @@ export class ArtistService {
     await withTimeoutAndRetry(() => this.collection.doc(artistId).delete());
 
     // 清除相關快取
-    cache.delete('artists:approved');
-    cache.delete(`artist:${artistId}`);
-    if (artistData?.slug) cache.delete(`artist:slug:${artistData.slug}`);
-    // 清除篩選快取（因為藝人刪除會影響篩選結果）
-    cache.clearPattern('artists:filters:');
-    // 清除狀態快取（因為藝人刪除會影響狀態查詢結果）
-    cache.clearPattern('admin:artists:');
+    this.invalidateArtist(artistId, artistData?.slug);
   }
 
   async deleteArtistsBatch(ids: string[]): Promise<{ deleted: number }> {
@@ -512,9 +496,7 @@ export class ArtistService {
         cache.delete(`artist:slug:${slug}`);
       }
       // Clear shared caches once
-      cache.delete('artists:approved');
-      cache.clearPattern('artists:filters:');
-      cache.clearPattern('admin:artists:');
+      this.invalidateArtistLists();
     }
 
     return { deleted: deletedIds.length };

@@ -121,6 +121,27 @@ export class EventService {
     throw new AppError(400, 'VALIDATION_ERROR', 'Invalid date value', 'datetime');
   }
 
+  private invalidateEventLists(): void {
+    cache.clearPattern('events:');
+    cache.clearPattern('admin:events:');
+  }
+
+  private invalidateEventKeys(eventId: string, slug?: string): void {
+    cache.delete(`event:${eventId}`);
+    if (slug) cache.delete(`event:${slug}`);
+  }
+
+  private invalidateEvent(eventId: string, slug?: string): void {
+    this.invalidateEventLists();
+    this.invalidateEventKeys(eventId, slug);
+  }
+
+  // activeEventIds changes shift the artist base list and the top-artists ranking
+  private invalidateArtistAggregates(): void {
+    cache.delete('artists:approved');
+    cache.clearPattern('artists:top:');
+  }
+
   async getPendingEvents(): Promise<CoffeeEvent[]> {
     this.checkFirebaseConfig();
     // pending 狀態不快取，因為需要即時性
@@ -595,8 +616,7 @@ export class EventService {
     await withTimeoutAndRetry(() => docRef.set(newEvent));
 
     // 清除相關快取（新增事件會影響藝人的活動統計）
-    cache.clearPattern('events:');
-    cache.clearPattern('admin:events:');
+    this.invalidateEventLists();
 
     // 通知管理員有新投稿（非同步，不阻塞回應）
     sendEventSubmissionNotification(userEmail || undefined, eventData.title).catch(err => {
@@ -680,10 +700,7 @@ export class EventService {
     await syncEventVenue(eventId, updates);
 
     // 清除相關快取
-    cache.clearPattern('events:');
-    cache.delete(`event:${eventId}`);
-    if (eventData.slug) cache.delete(`event:${eventData.slug}`);
-    cache.clearPattern('admin:events:');
+    this.invalidateEvent(eventId, eventData.slug);
     // Favorites responses embed full event docs (dates, untilGone)
     cache.clearPattern('favorites:');
     // Top artists counts approved, not-ended events, so only a date change on one can shift it.
@@ -750,15 +767,8 @@ export class EventService {
     }
 
     // 清除相關快取
-    cache.clearPattern('events:');
-    cache.delete(`event:${eventId}`);
-    if (existingData.slug) cache.delete(`event:${existingData.slug}`);
-    cache.clearPattern('admin:events:');
-
-    // 清除基礎快取，因為 activeEventIds 改變會影響統計
-    cache.delete('artists:approved');
-    // 清除熱門藝人快取，因為活動數量改變會影響排名
-    cache.clearPattern('artists:top:');
+    this.invalidateEvent(eventId, existingData.slug);
+    this.invalidateArtistAggregates();
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
     const updatedEvent = {
@@ -888,18 +898,12 @@ export class EventService {
     }
 
     // 清除相關快取（只清一次，大幅減少 DB 負擔）
-    cache.clearPattern('events:');
-    cache.clearPattern('admin:events:');
-    // 清除基礎快取，因為 activeEventIds 改變會影響統計
-    cache.delete('artists:approved');
-    // 清除熱門藝人快取，因為活動數量改變會影響排名
-    cache.clearPattern('artists:top:');
+    this.invalidateEventLists();
+    this.invalidateArtistAggregates();
 
     // 清除相關活動的個別快取
     for (let i = 0; i < updates.length; i++) {
-      cache.delete(`event:${updates[i].eventId}`);
-      const slug = (eventDocs[i].data() as CoffeeEvent)?.slug;
-      if (slug) cache.delete(`event:${slug}`);
+      this.invalidateEventKeys(updates[i].eventId, (eventDocs[i].data() as CoffeeEvent)?.slug);
     }
 
     // 審核通過時寄送通知信（非同步，不阻塞回應）
@@ -1042,10 +1046,7 @@ export class EventService {
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
     // 清除相關快取
-    cache.clearPattern('events:');
-    cache.delete(`event:${eventId}`);
-    if (existingData.slug) cache.delete(`event:${existingData.slug}`);
-    cache.clearPattern('admin:events:');
+    this.invalidateEvent(eventId, existingData.slug);
 
     // 通知管理員有重新送審（非同步，不阻塞回應）
     if (existingData.createdByEmail) {
@@ -1126,15 +1127,8 @@ export class EventService {
     await withTimeoutAndRetry(() => docRef.delete());
 
     // 清除相關快取
-    cache.clearPattern('events:');
-    cache.delete(`event:${eventId}`);
-    if (eventData.slug) cache.delete(`event:${eventData.slug}`);
-    cache.clearPattern('admin:events:');
-
-    // 清除基礎快取，因為 activeEventIds 改變會影響統計
-    cache.delete('artists:approved');
-    // 清除熱門藝人快取，因為活動數量改變會影響排名
-    cache.clearPattern('artists:top:');
+    this.invalidateEvent(eventId, eventData.slug);
+    this.invalidateArtistAggregates();
   }
 
   // 從 artists 的 activeEventIds 中移除 eventId
