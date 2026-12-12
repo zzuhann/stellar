@@ -242,6 +242,7 @@ describe('email templates escape user input', () => {
     expect(html).not.toContain(payload);
     expect(html).toContain(escapedPayload);
     expect(html).toContain('href="https://www.stellar-zone.com/event/abc%22%3E%3Cx"');
+    expect(html).toContain(`entry.1187509988=${encodeURIComponent('活動通過信')}"`);
   });
 
   it('artist approval escapes artist names and display name', async () => {
@@ -256,6 +257,7 @@ describe('email templates escape user input', () => {
     const html = sentHtml('fan@example.com');
     expect(html).not.toContain(payload);
     expect(html).toContain(escapedPayload);
+    expect(html).toContain(`entry.1187509988=${encodeURIComponent('藝人通過信')}"`);
   });
 
   it.each([
