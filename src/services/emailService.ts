@@ -309,8 +309,8 @@ export async function sendEventApprovalEmail(data: EventApprovalEmailData): Prom
   </div>
 ${surveyBlock(
   [
-    '想跟我們分享你辦生日應援的經驗嗎？',
-    '我們正在了解主辦怎麼挑場地，花 3 分鐘填份小問卷，能幫助 STELLAR 把場地資訊做得更實用～',
+    '想聽你分享舉辦生日應援的經驗～！',
+    '花 3 分鐘填這份問卷，讓 STELLAR 因為你而成為對其他主辦更有用的平台～！',
   ],
   '活動通過信'
 )}
