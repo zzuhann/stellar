@@ -57,12 +57,6 @@ export class ArtistController {
     res.json(isAuthorizedForFullData ? artists : toPublicArtists(artists));
   };
 
-  // 取得待審核的藝人（僅管理員）
-  getPendingArtists = async (_req: AuthenticatedRequest, res: Response): Promise<void> => {
-    const artists = await this.artistService.getPendingArtists();
-    res.json(artists);
-  };
-
   // 新增藝人
   createArtist = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const { stageName, stageNameZh, groupNames, realName, birthday, profileImage, submitterEmail } =

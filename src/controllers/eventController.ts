@@ -131,19 +131,6 @@ export class EventController {
     res.json(event);
   };
 
-  // 審核活動（僅管理員）
-  reviewEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-    const id = req.params.id as string;
-    const { status, reason } = req.body; // 加入 reason 參數
-
-    if (!['approved', 'rejected'].includes(status)) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid status', 'status');
-    }
-
-    const event = await this.eventService.updateEventStatus(id, status, reason);
-    res.json(event);
-  };
-
   // 審核通過活動（僅管理員）
   approveEvent = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const id = req.params.id as string;

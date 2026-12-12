@@ -9,7 +9,6 @@ const userController = new UserController();
 router.use(authenticateToken);
 
 // 用戶資料相關
-router.get('/profile', userController.getUserProfile);
 router.put('/profile', userController.updateUserProfile);
 
 // 我的投稿（分頁，各資源獨立統計）

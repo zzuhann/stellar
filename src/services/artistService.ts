@@ -34,21 +34,6 @@ export class ArtistService {
     }
   }
 
-  async getPendingArtists(): Promise<Artist[]> {
-    this.checkFirebaseConfig();
-    const snapshot = await withTimeoutAndRetry(() =>
-      this.collection.where('status', '==', 'pending').orderBy('createdAt', 'desc').get()
-    );
-
-    return snapshot.docs.map(
-      doc =>
-        ({
-          id: doc.id,
-          ...doc.data(),
-        }) as Artist
-    );
-  }
-
   private invalidateArtistLists(): void {
     cache.delete('artists:approved');
     cache.clearPattern('artists:filters:');

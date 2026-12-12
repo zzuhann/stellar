@@ -20,18 +20,6 @@ export class UserController {
   private eventService = new EventService();
   private artistService = new ArtistService();
 
-  // 取得用戶資料
-  getUserProfile = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-    const userId = req.user?.uid;
-    const user = await this.userService.getUserById(userId);
-
-    if (!user) {
-      throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
-    }
-
-    res.json(user);
-  };
-
   // 更新用戶資料
   updateUserProfile = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;

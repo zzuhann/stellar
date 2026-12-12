@@ -852,15 +852,6 @@ export const eventSchemas = {
     untilGone: z.boolean().optional(),
   }),
 
-  review: z
-    .object({
-      status: z.enum(['approved', 'rejected']),
-      reason: optionalReasonSchema,
-    })
-    .superRefine((data, ctx) => {
-      if (data.status === 'rejected' && !data.reason) addReasonRequiredIssue(ctx, ['reason']);
-    }),
-
   // A body-less request must still get the Chinese "required" error on `reason`
   reject: z.preprocess(body => body ?? {}, z.object({ reason: requiredReasonSchema })),
 

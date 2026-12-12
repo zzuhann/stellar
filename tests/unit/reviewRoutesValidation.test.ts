@@ -48,7 +48,6 @@ describe('review endpoints reject a missing rejection reason before reaching the
   it.each<[Method, string, object, string]>([
     ['patch', '/api/artists/a1/review', { status: 'rejected' }, 'reason'],
     ['put', '/api/artists/a1/reject', {}, 'reason'],
-    ['patch', '/api/events/e1/review', { status: 'rejected', reason: '  ' }, 'reason'],
     ['put', '/api/events/e1/reject', { reason: '' }, 'reason'],
     [
       'post',
