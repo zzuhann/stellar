@@ -26,6 +26,8 @@ function sendEmail(payload: Parameters<Resend['emails']['send']>[0]) {
     });
 }
 
+const FROM = 'STELLAR <noreply@stellar-zone.com>';
+
 // 白名單：這些 email 不寄送通知信（用逗號分隔）
 const emailWhitelist = new Set(
   (process.env.EMAIL_WHITELIST || '')
@@ -51,6 +53,108 @@ export function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+// Shared shell for the user-facing mails. The contact confirmation omits the "any questions" intro.
+function renderLayout(contentHtml: string, { footerIntro = true } = {}): string {
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      line-height: 1.6;
+      color: #333;
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    .content {
+      background: #f9f9f9;
+      padding: 24px;
+      border-radius: 8px;
+    }
+    .footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid #eee;
+      font-size: 14px;
+      color: #666;
+    }
+    a {
+      color: #7c3aed;
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <div class="content">
+${contentHtml}
+  </div>
+
+  <div class="footer">
+${footerIntro ? '    <p>如果有任何問題，也歡迎和我們聯繫</p>\n' : ''}    <p>
+      Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
+      Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
+      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
+    </p>
+    <p>STELLAR 生咖地圖平台團隊</p>
+  </div>
+</body>
+</html>
+  `.trim();
+}
+
+// Plain shell for the mails that go to the team inbox.
+function renderPlainMail(bodyHtml: string): string {
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+</head>
+<body>
+${bodyHtml}
+</body>
+</html>
+  `.trim();
+}
+
+// Sends one mail and logs the outcome; failures are logged, never thrown.
+async function sendAndLog(
+  payload: Parameters<typeof sendEmail>[0],
+  okLog: string,
+  failLog: string,
+  redact = false
+): Promise<void> {
+  try {
+    await sendEmail(payload);
+    console.log(okLog);
+  } catch (err) {
+    console.error(failLog, redact ? redactEmails(String(err)) : err);
+  }
+}
+
+function groupByEmail<R, G>(
+  rows: R[],
+  getEmail: (row: R) => string | undefined,
+  create: (row: R) => G,
+  add: (group: G, row: R) => void
+): Map<string, G> {
+  const groups = new Map<string, G>();
+  for (const row of rows) {
+    const email = getEmail(row);
+    if (!email) continue;
+    const existing = groups.get(email);
+    if (existing) add(existing, row);
+    else groups.set(email, create(row));
+  }
+  return groups;
 }
 
 interface ArtistApprovalEmailData {
@@ -92,44 +196,7 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
   const artistNamesText = artistNames.map(escapeHtml).join('、');
   const pronoun = isSingle ? ` ${escapeHtml(artistNames[0])} ` : '他們';
 
-  const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      line-height: 1.6;
-      color: #333;
-      max-width: 600px;
-      margin: 0 auto;
-      padding: 20px;
-    }
-    .content {
-      background: #f9f9f9;
-      padding: 24px;
-      border-radius: 8px;
-    }
-    .footer {
-      margin-top: 24px;
-      padding-top: 16px;
-      border-top: 1px solid #eee;
-      font-size: 14px;
-      color: #666;
-    }
-    a {
-      color: #7c3aed;
-      text-decoration: none;
-    }
-    a:hover {
-      text-decoration: underline;
-    }
-  </style>
-</head>
-<body>
-  <div class="content">
-    <p>${userName} 你好～</p>
+  const html = renderLayout(`    <p>${userName} 你好～</p>
 
     <p>感謝你為 STELLAR 生咖地圖平台社群的貢獻！</p>
 
@@ -137,33 +204,13 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
 
     <p>現在所有粉絲都可以在平台上看到${pronoun}並且為${pronoun}新增生咖了～！</p>
 
-    <p>已經可以在 STELLAR 首頁查看囉：<a href="https://www.stellar-zone.com">https://www.stellar-zone.com</a></p>
-  </div>
+    <p>已經可以在 STELLAR 首頁查看囉：<a href="https://www.stellar-zone.com">https://www.stellar-zone.com</a></p>`);
 
-  <div class="footer">
-    <p>如果有任何問題，也歡迎和我們聯繫</p>
-    <p>
-      Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
-      Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
-    </p>
-    <p>STELLAR 生咖地圖平台團隊</p>
-  </div>
-</body>
-</html>
-  `.trim();
-
-  try {
-    await sendEmail({
-      from: 'STELLAR <noreply@stellar-zone.com>',
-      to: email,
-      subject,
-      html,
-    });
-    console.log(`[email] artist approval sent to ${email} (${artistNames.join(', ')})`);
-  } catch (err) {
-    console.error(`[email] failed to send artist approval to ${email}:`, err);
-  }
+  await sendAndLog(
+    { from: FROM, to: email, subject, html },
+    `[email] artist approval sent to ${email} (${artistNames.join(', ')})`,
+    `[email] failed to send artist approval to ${email}:`
+  );
 }
 
 /**
@@ -184,21 +231,12 @@ export async function sendArtistApprovalEmails(
   }
 
   // 按 email 分組
-  const emailGroups = new Map<string, { artistNames: string[]; userId: string }>();
-
-  for (const artist of artists) {
-    if (!artist.createdByEmail) continue;
-
-    const existing = emailGroups.get(artist.createdByEmail);
-    if (existing) {
-      existing.artistNames.push(artist.stageName);
-    } else {
-      emailGroups.set(artist.createdByEmail, {
-        artistNames: [artist.stageName],
-        userId: artist.createdBy,
-      });
-    }
-  }
+  const emailGroups = groupByEmail(
+    artists,
+    a => a.createdByEmail,
+    a => ({ artistNames: [a.stageName], userId: a.createdBy }),
+    (group, a) => group.artistNames.push(a.stageName)
+  );
 
   // 發送郵件
   for (const [email, { artistNames, userId }] of emailGroups) {
@@ -242,76 +280,19 @@ export async function sendEventApprovalEmail(data: EventApprovalEmailData): Prom
     )
     .join('<br>');
 
-  const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      line-height: 1.6;
-      color: #333;
-      max-width: 600px;
-      margin: 0 auto;
-      padding: 20px;
-    }
-    .content {
-      background: #f9f9f9;
-      padding: 24px;
-      border-radius: 8px;
-    }
-    .footer {
-      margin-top: 24px;
-      padding-top: 16px;
-      border-top: 1px solid #eee;
-      font-size: 14px;
-      color: #666;
-    }
-    a {
-      color: #7c3aed;
-      text-decoration: none;
-    }
-    a:hover {
-      text-decoration: underline;
-    }
-  </style>
-</head>
-<body>
-  <div class="content">
-    <p>${userName} 你好～</p>
+  const html = renderLayout(`    <p>${userName} 你好～</p>
 
     <p>你投稿的活動 <strong>${eventTitlesText}</strong> 已通過我們的審核，</p>
 
     <p>現在所有粉絲都可以在平台上看到這個活動了～！</p>
 
-    <p>點擊後可以前往活動頁面查看：<br>${eventLinks}</p>
-  </div>
+    <p>點擊後可以前往活動頁面查看：<br>${eventLinks}</p>`);
 
-  <div class="footer">
-    <p>如果有任何問題，也歡迎和我們聯繫</p>
-    <p>
-      Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
-      Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
-    </p>
-    <p>STELLAR 生咖地圖平台團隊</p>
-  </div>
-</body>
-</html>
-  `.trim();
-
-  try {
-    await sendEmail({
-      from: 'STELLAR <noreply@stellar-zone.com>',
-      to: email,
-      subject,
-      html,
-    });
-    console.log(`[email] event approval sent to ${email} (${events.map(e => e.title).join(', ')})`);
-  } catch (err) {
-    console.error(`[email] failed to send event approval to ${email}:`, err);
-  }
+  await sendAndLog(
+    { from: FROM, to: email, subject, html },
+    `[email] event approval sent to ${email} (${events.map(e => e.title).join(', ')})`,
+    `[email] failed to send event approval to ${email}:`
+  );
 }
 
 /**
@@ -333,24 +314,12 @@ export async function sendEventApprovalEmails(
   }
 
   // 按 email 分組
-  const emailGroups = new Map<
-    string,
-    { events: Array<{ id: string; title: string }>; userId: string }
-  >();
-
-  for (const event of events) {
-    if (!event.createdByEmail) continue;
-
-    const existing = emailGroups.get(event.createdByEmail);
-    if (existing) {
-      existing.events.push({ id: event.id, title: event.title });
-    } else {
-      emailGroups.set(event.createdByEmail, {
-        events: [{ id: event.id, title: event.title }],
-        userId: event.createdBy,
-      });
-    }
-  }
+  const emailGroups = groupByEmail(
+    events,
+    e => e.createdByEmail,
+    e => ({ events: [{ id: e.id, title: e.title }], userId: e.createdBy }),
+    (group, e) => group.events.push({ id: e.id, title: e.title })
+  );
 
   // 發送郵件
   for (const [email, { events: eventList, userId }] of emailGroups) {
@@ -380,37 +349,17 @@ export async function sendArtistSubmissionNotification(
 
   const submitterInfo = submitterEmail || '匿名用戶';
   const subject = '[STELLAR] 有人投稿藝人～';
-  const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-</head>
-<body>
-  <p>有人投稿了新的藝人：<strong>${escapeHtml(artistName)}</strong></p>
+  const html =
+    renderPlainMail(`  <p>有人投稿了新的藝人：<strong>${escapeHtml(artistName)}</strong></p>
   <p>投稿者：${escapeHtml(submitterInfo)}</p>
   <p>可以去審核囉！</p>
-  <p><a href="https://www.stellar-zone.com/admin">前往審核</a></p>
-</body>
-</html>
-  `.trim();
+  <p><a href="https://www.stellar-zone.com/admin">前往審核</a></p>`);
 
-  try {
-    await sendEmail({
-      from: 'STELLAR <noreply@stellar-zone.com>',
-      to: adminNotifyEmail,
-      subject,
-      html,
-    });
-    console.log(
-      `[email] artist submission notification sent (artist: ${artistName}, submitter: ${submitterEmail})`
-    );
-  } catch (err) {
-    console.error(
-      `[email] failed to send artist submission notification (artist: ${artistName}):`,
-      err
-    );
-  }
+  await sendAndLog(
+    { from: FROM, to: adminNotifyEmail, subject, html },
+    `[email] artist submission notification sent (artist: ${artistName}, submitter: ${submitterEmail})`,
+    `[email] failed to send artist submission notification (artist: ${artistName}):`
+  );
 }
 
 const CONTACT_RECEIVER = 'stellar.taiwan.2025@gmail.com';
@@ -432,90 +381,33 @@ export async function sendContactNotification(data: {
 
   const { name, email, message } = data;
 
-  const confirmationHtml = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      line-height: 1.6;
-      color: #333;
-      max-width: 600px;
-      margin: 0 auto;
-      padding: 20px;
-    }
-    .content {
-      background: #f9f9f9;
-      padding: 24px;
-      border-radius: 8px;
-    }
-    .footer {
-      margin-top: 24px;
-      padding-top: 16px;
-      border-top: 1px solid #eee;
-      font-size: 14px;
-      color: #666;
-    }
-    a { color: #7c3aed; text-decoration: none; }
-    a:hover { text-decoration: underline; }
-  </style>
-</head>
-<body>
-  <div class="content">
-    <p>你好～</p>
+  const confirmationHtml = renderLayout(
+    `    <p>你好～</p>
     <p>感謝你聯絡 STELLAR！</p>
-    <p>我們已經收到你的訊息，將會盡快回覆你。</p>
-  </div>
-  <div class="footer">
-    <p>
-      Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
-      Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
-    </p>
-    <p>STELLAR 生咖地圖平台團隊</p>
-  </div>
-</body>
-</html>
-  `.trim();
+    <p>我們已經收到你的訊息，將會盡快回覆你。</p>`,
+    { footerIntro: false }
+  );
 
-  const notificationHtml = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-</head>
-<body>
-  <p><strong>暱稱：</strong>${escapeHtml(name)}</p>
+  const notificationHtml = renderPlainMail(`  <p><strong>暱稱：</strong>${escapeHtml(name)}</p>
   <p><strong>Email：</strong>${escapeHtml(email)}</p>
   <p><strong>訊息內容：</strong></p>
-  <p style="white-space: pre-wrap">${escapeHtml(message)}</p>
-</body>
-</html>
-  `.trim();
+  <p style="white-space: pre-wrap">${escapeHtml(message)}</p>`);
 
   // Notify first so a failure lets the user retry before any "we got it" email goes out
   await sendEmail({
-    from: 'STELLAR <noreply@stellar-zone.com>',
+    from: FROM,
     to: CONTACT_RECEIVER,
     subject: `[STELLAR] 新的聯絡表單訊息 - ${name}`,
     html: notificationHtml,
   });
   console.log(`[email] contact notification sent to ${CONTACT_RECEIVER} (from: ${email})`);
 
-  try {
-    await sendEmail({
-      from: 'STELLAR <noreply@stellar-zone.com>',
-      to: email,
-      subject: '[STELLAR] 已收到你的訊息！',
-      html: confirmationHtml,
-    });
-    console.log(`[email] contact confirmation sent to ${email}`);
-  } catch (err) {
-    // We already have the message; a missing confirmation is not worth failing the request
-    console.error(`[email] failed to send contact confirmation to ${email}:`, err);
-  }
+  // We already have the message; a missing confirmation is not worth failing the request
+  await sendAndLog(
+    { from: FROM, to: email, subject: '[STELLAR] 已收到你的訊息！', html: confirmationHtml },
+    `[email] contact confirmation sent to ${email}`,
+    `[email] failed to send contact confirmation to ${email}:`
+  );
 }
 
 /**
@@ -537,37 +429,17 @@ export async function sendEventSubmissionNotification(
 
   const submitterInfo = submitterEmail || '匿名用戶';
   const subject = '[STELLAR] 有人新增生咖活動～';
-  const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-</head>
-<body>
-  <p>有人投稿了新的活動：<strong>${escapeHtml(eventTitle)}</strong></p>
+  const html =
+    renderPlainMail(`  <p>有人投稿了新的活動：<strong>${escapeHtml(eventTitle)}</strong></p>
   <p>投稿者：${escapeHtml(submitterInfo)}</p>
   <p>可以去審核囉！</p>
-  <p><a href="https://www.stellar-zone.com/admin">前往審核</a></p>
-</body>
-</html>
-  `.trim();
+  <p><a href="https://www.stellar-zone.com/admin">前往審核</a></p>`);
 
-  try {
-    await sendEmail({
-      from: 'STELLAR <noreply@stellar-zone.com>',
-      to: adminNotifyEmail,
-      subject,
-      html,
-    });
-    console.log(
-      `[email] event submission notification sent (event: ${eventTitle}, submitter: ${submitterEmail})`
-    );
-  } catch (err) {
-    console.error(
-      `[email] failed to send event submission notification (event: ${eventTitle}):`,
-      err
-    );
-  }
+  await sendAndLog(
+    { from: FROM, to: adminNotifyEmail, subject, html },
+    `[email] event submission notification sent (event: ${eventTitle}, submitter: ${submitterEmail})`,
+    `[email] failed to send event submission notification (event: ${eventTitle}):`
+  );
 }
 
 export async function sendVenueSubmissionNotification(venueName: string): Promise<void> {
@@ -575,93 +447,20 @@ export async function sendVenueSubmissionNotification(venueName: string): Promis
 
   const escapedVenueName = escapeHtml(venueName);
   const loggedVenueName = JSON.stringify(venueName);
-  const html = `
-<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"></head>
-<body>
-  <p>有人投稿了新的場地：<strong>${escapedVenueName}</strong></p>
+  const html = renderPlainMail(`  <p>有人投稿了新的場地：<strong>${escapedVenueName}</strong></p>
   <p>可以去審核囉！</p>
-  <p><a href="https://www.stellar-zone.com/admin-new/venues">前往審核</a></p>
-</body>
-</html>
-  `.trim();
+  <p><a href="https://www.stellar-zone.com/admin-new/venues">前往審核</a></p>`);
 
-  try {
-    await sendEmail({
-      from: 'STELLAR <noreply@stellar-zone.com>',
-      to: adminNotifyEmail,
-      subject: '[STELLAR] 有人投稿場地～',
-      html,
-    });
-    console.log(`[email] venue submission notification sent (venue: ${loggedVenueName})`);
-  } catch (err) {
-    console.error(
-      `[email] failed to send venue submission notification (venue: ${loggedVenueName}):`,
-      err
-    );
-  }
+  await sendAndLog(
+    { from: FROM, to: adminNotifyEmail, subject: '[STELLAR] 有人投稿場地～', html },
+    `[email] venue submission notification sent (venue: ${loggedVenueName})`,
+    `[email] failed to send venue submission notification (venue: ${loggedVenueName}):`
+  );
 }
 
 // ---- Review result mails (rejection / exists) ----
 
 const MY_SUBMISSIONS_URL = 'https://www.stellar-zone.com/my-submissions';
-
-// Shared shell for the review result mails; the older mails still carry their own copies.
-function renderLayout(contentHtml: string): string {
-  return `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      line-height: 1.6;
-      color: #333;
-      max-width: 600px;
-      margin: 0 auto;
-      padding: 20px;
-    }
-    .content {
-      background: #f9f9f9;
-      padding: 24px;
-      border-radius: 8px;
-    }
-    .footer {
-      margin-top: 24px;
-      padding-top: 16px;
-      border-top: 1px solid #eee;
-      font-size: 14px;
-      color: #666;
-    }
-    a {
-      color: #7c3aed;
-      text-decoration: none;
-    }
-    a:hover {
-      text-decoration: underline;
-    }
-  </style>
-</head>
-<body>
-  <div class="content">
-${contentHtml}
-  </div>
-
-  <div class="footer">
-    <p>如果有任何問題，也歡迎和我們聯繫</p>
-    <p>
-      Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
-      Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
-    </p>
-    <p>STELLAR 生咖地圖平台團隊</p>
-  </div>
-</body>
-</html>
-  `.trim();
-}
 
 const preWrap = (text: string) => `<span style="white-space: pre-wrap">${escapeHtml(text)}</span>`;
 
@@ -708,17 +507,12 @@ async function sendRejectionEmail(subject: ReviewSubject, data: RejectionEmailDa
 
     <p>${reasonHtml}</p>${resubmitLine}`);
 
-  try {
-    await sendEmail({
-      from: 'STELLAR <noreply@stellar-zone.com>',
-      to: email,
-      subject: mailSubject,
-      html,
-    });
-    console.log(`[email] ${subject} rejection sent (${items.length} item(s))`);
-  } catch (err) {
-    console.error(`[email] failed to send ${subject} rejection:`, redactEmails(String(err)));
-  }
+  await sendAndLog(
+    { from: FROM, to: email, subject: mailSubject, html },
+    `[email] ${subject} rejection sent (${items.length} item(s))`,
+    `[email] failed to send ${subject} rejection:`,
+    true
+  );
 }
 
 async function sendRejectionEmails(
@@ -731,14 +525,15 @@ async function sendRejectionEmails(
     return;
   }
 
-  const groups = new Map<string, { items: RejectionItem[]; userIds: Set<string> }>();
-  for (const row of rows) {
-    if (!row.createdByEmail) continue;
-    const group = groups.get(row.createdByEmail) ?? { items: [], userIds: new Set<string>() };
-    group.items.push({ name: row.name, reason: row.reason });
-    group.userIds.add(row.createdBy);
-    groups.set(row.createdByEmail, group);
-  }
+  const groups = groupByEmail(
+    rows,
+    r => r.createdByEmail,
+    r => ({ items: [{ name: r.name, reason: r.reason }], userIds: new Set([r.createdBy]) }),
+    (group, r) => {
+      group.items.push({ name: r.name, reason: r.reason });
+      group.userIds.add(r.createdBy);
+    }
+  );
 
   // One lookup per uid per call
   const lookups = new Map<string, Promise<boolean>>();
@@ -809,12 +604,12 @@ export async function sendArtistExistsEmail(data: {
 
     <p>直接到首頁搜尋，就可以為他新增生咖囉：<a href="https://www.stellar-zone.com">https://www.stellar-zone.com</a></p>`);
 
-  try {
-    await sendEmail({ from: 'STELLAR <noreply@stellar-zone.com>', to: email, subject, html });
-    console.log(`[email] artist exists sent (${names.length} item(s))`);
-  } catch (err) {
-    console.error(`[email] failed to send artist exists:`, redactEmails(String(err)));
-  }
+  await sendAndLog(
+    { from: FROM, to: email, subject, html },
+    `[email] artist exists sent (${names.length} item(s))`,
+    `[email] failed to send artist exists:`,
+    true
+  );
 }
 
 export async function sendArtistExistsEmails(
@@ -825,14 +620,12 @@ export async function sendArtistExistsEmails(
     return;
   }
 
-  const groups = new Map<string, string[]>();
-  for (const artist of artists) {
-    if (!artist.createdByEmail) continue;
-    groups.set(artist.createdByEmail, [
-      ...(groups.get(artist.createdByEmail) ?? []),
-      artist.stageName,
-    ]);
-  }
+  const groups = groupByEmail(
+    artists,
+    a => a.createdByEmail,
+    a => [a.stageName],
+    (names, a) => names.push(a.stageName)
+  );
 
   for (const [email, names] of groups) {
     await sendArtistExistsEmail({ email, names });
