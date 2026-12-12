@@ -68,9 +68,9 @@ const geminiExtractionSchema = z.object({
 
 type GeminiExtraction = z.infer<typeof geminiExtractionSchema>;
 
-export type ParseCaptionReason = 'quota_exceeded' | 'gemini_unavailable' | 'parse_failed';
+type ParseCaptionReason = 'quota_exceeded' | 'gemini_unavailable' | 'parse_failed';
 
-export interface ParsedCaptionFields {
+interface ParsedCaptionFields {
   title: string | null;
   artistName: string | null;
   eventDateStart: string | null;

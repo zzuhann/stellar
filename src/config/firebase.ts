@@ -64,4 +64,3 @@ if (hasFirebaseConfig) {
 }
 
 export { db, auth, hasFirebaseConfig };
-export default admin;

@@ -3,14 +3,14 @@
  * 解決間歇性 CORS 錯誤問題
  */
 
-export class FirestoreTimeoutError extends Error {
+class FirestoreTimeoutError extends Error {
   constructor(timeout: number) {
     super(`Firestore query timed out after ${timeout}ms`);
     this.name = 'FirestoreTimeoutError';
   }
 }
 
-export class FirestoreRetryError extends Error {
+class FirestoreRetryError extends Error {
   readonly cause: Error;
 
   constructor(attempts: number, lastError: Error) {

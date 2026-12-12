@@ -84,22 +84,6 @@ export class UserService {
     } as User;
   }
 
-  async createUser(userData: Omit<User, 'uid' | 'createdAt'>): Promise<User> {
-    this.checkFirebaseConfig();
-    const now = Timestamp.now();
-    const newUser = {
-      ...userData,
-      createdAt: now,
-    };
-
-    const docRef = await withTimeoutAndRetry(() => this.collection.add(newUser));
-
-    return {
-      uid: docRef.id,
-      ...newUser,
-    };
-  }
-
   // ==================== 收藏相關方法 ====================
 
   // 新增收藏
@@ -380,17 +364,6 @@ export class UserService {
     cache.set(cacheKey, result, 1440, cacheVersion);
 
     return result;
-  }
-
-  // 取得用戶所有收藏的活動 ID（用於其他地方快速查詢）
-  async getFavoriteEventIds(userId: string): Promise<string[]> {
-    this.checkFirebaseConfig();
-
-    const snapshot = await withTimeoutAndRetry(() =>
-      this.favoritesCollection.where('userId', '==', userId).get()
-    );
-
-    return snapshot.docs.map(doc => doc.data().eventId);
   }
 
   // 刪除所有對某個活動的收藏（當活動被刪除時使用）

@@ -120,7 +120,7 @@ export interface VenueTag {
 }
 
 // Admin-editable tag fields on the venue doc; all optional on legacy docs
-export interface VenueTagFields {
+interface VenueTagFields {
   tags: VenueTag[];
   sourceLinks: string[];
   equipmentNote: string;
@@ -215,20 +215,11 @@ export interface VenueFilterParams {
   userCoords?: { lat: number; lng: number };
 }
 
-// venueViewDaily collection 的 document schema
-// doc id 格式：`{venueId}_{date}`（例：`abc123_2026-09-02`），同一場地同一天寫入同一 doc，靠 doc id 天然去重
-export interface VenueViewDailyDoc {
-  venueId: string;
-  date: string; // UTC 日期字串 YYYY-MM-DD，與 doc id 後綴一致，用於 range query
-  count: number;
-  expireAt: Timestamp; // 寫入當下 + 90 天；供 Firestore TTL policy 自動清除，不影響查詢正確性
-}
-
 // venueService 內部用於排序計算，不對外回傳、不進入公開 Venue 型別，
 // 避免污染既有 API response 形狀（getVenues() 回傳前會被去除）
 export type VenueWithScore = Venue & { compositeScore: number };
 
-export interface VenuePagination {
+interface VenuePagination {
   page: number;
   limit: number;
   total: number;
@@ -254,7 +245,7 @@ export interface VenueEventCardBase {
   untilGone?: boolean;
 }
 
-export interface VenueEventCard extends VenueEventCardBase {
+interface VenueEventCard extends VenueEventCardBase {
   timeStatus: VenueEventTimeStatus;
 }
 
@@ -467,7 +458,7 @@ export interface EventFilterParams {
 
 // datetime 欄位的 API 回應格式（ISO 8601 字串），與 CoffeeEvent.datetime（Firestore Timestamp）分開，
 // 因為 CoffeeEvent 同時被內部服務邏輯使用，不能直接改動其欄位型別
-export interface EventDatetimeResponse {
+interface EventDatetimeResponse {
   start: string; // ISO timestamp
   end: string; // ISO timestamp
 }
@@ -493,8 +484,7 @@ export interface EventsResponse {
 export interface MapDataParams {
   status?: 'active' | 'upcoming' | 'all'; // 預設 'active'
   bounds?: string; // "lat1,lng1,lat2,lng2" 地圖邊界（可選）
-  center?: string; // "lat,lng" 地圖中心點（配合 zoom 使用）
-  zoom?: number; // 縮放等級（配合 center 計算視窗範圍）
+  zoom?: number; // 縮放等級
   // 新增篩選參數
   search?: string; // 搜尋標題、藝人名稱、地址、描述
   artistId?: string; // 特定藝人ID
@@ -524,13 +514,13 @@ export interface MapDataResponse {
 }
 
 // 用戶投稿列表：單一資源統計（僅該資源）
-export interface UserSubmissionResourceSummary {
+interface UserSubmissionResourceSummary {
   total: number;
   pending: number;
   approved: number;
 }
 
-export interface UserSubmissionsPagination {
+interface UserSubmissionsPagination {
   page: number;
   limit: number;
   total: number;

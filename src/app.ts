@@ -24,7 +24,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // API 文件（Swagger UI）：僅正確帳密可存取，獨立於下方全域的 helmet/CORS/rate limit
-// 改用 Basic Auth 作為唯一關卡（不受動態 IP 影響）；IP 白名單邏輯保留在 ipWhitelist.ts 但未套用在此路由
+// 以 Basic Auth 作為唯一關卡（不受動態 IP 影響）
 const openapiPath = path.join(process.cwd(), 'openapi.yaml');
 if (fs.existsSync(openapiPath)) {
   const openapiDocument = YAML.parse(fs.readFileSync(openapiPath, 'utf8'));

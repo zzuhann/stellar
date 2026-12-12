@@ -95,22 +95,6 @@ export class EventService {
     throw new AppError(400, 'VALIDATION_ERROR', 'Invalid date value', 'datetime');
   }
 
-  // 根據 zoom 級別計算緯度範圍（度數）
-  private getLatitudeDeltaFromZoom(zoom: number): number {
-    // 基於 Web Mercator 投影的近似計算
-    // zoom 0: ~180 度, zoom 10: ~0.35 度, zoom 15: ~0.01 度
-    return 360 / Math.pow(2, zoom + 1);
-  }
-
-  // 根據 zoom 級別和緯度計算經度範圍（度數）
-  private getLongitudeDeltaFromZoom(zoom: number, latitude: number): number {
-    const latitudeDelta = this.getLatitudeDeltaFromZoom(zoom);
-    // 在不同緯度，經度的度數代表的實際距離不同
-    // 使用 cos(latitude) 進行修正
-    const latRad = (latitude * Math.PI) / 180;
-    return latitudeDelta / Math.cos(latRad);
-  }
-
   async getPendingEvents(): Promise<CoffeeEvent[]> {
     this.checkFirebaseConfig();
     // pending 狀態不快取，因為需要即時性
@@ -350,22 +334,6 @@ export class EventService {
         maxLat: Math.max(lat1, lat2),
         minLng: Math.min(lng1, lng2),
         maxLng: Math.max(lng1, lng2),
-      };
-    }
-    // 如果沒有 bounds 但有 center + zoom，計算視窗邊界
-    else if (params.center && params.zoom !== undefined) {
-      const [centerLat, centerLng] = params.center.split(',').map(Number);
-
-      // 根據 zoom 級別計算視窗大小（度數）
-      // zoom 越高，視窗越小
-      const latDelta = this.getLatitudeDeltaFromZoom(params.zoom);
-      const lngDelta = this.getLongitudeDeltaFromZoom(params.zoom, centerLat);
-
-      viewBounds = {
-        minLat: centerLat - latDelta / 2,
-        maxLat: centerLat + latDelta / 2,
-        minLng: centerLng - lngDelta / 2,
-        maxLng: centerLng + lngDelta / 2,
       };
     }
 
@@ -648,16 +616,7 @@ export class EventService {
 
     // 清除相關快取（新增事件會影響藝人的活動統計）
     cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
     cache.clearPattern('admin:events:');
-
-    // 清除相關 artists 的 eventCount 快取
-    eventData.artistIds.forEach((artistId: string) => {
-      cache.delete(`artist:${artistId}:eventCount`);
-    });
-
-    // 清除 artists 統計快取（因為新增事件會影響藝人的活動數量）
-    cache.clearPattern('artists:stats:');
 
     // 通知管理員有新投稿（非同步，不阻塞回應）
     sendEventSubmissionNotification(userEmail || undefined, eventData.title).catch(err => {
@@ -742,7 +701,6 @@ export class EventService {
 
     // 清除相關快取
     cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
     cache.delete(`event:${eventId}`);
     if (eventData.slug) cache.delete(`event:${eventData.slug}`);
     cache.clearPattern('admin:events:');
@@ -750,15 +708,6 @@ export class EventService {
     cache.clearPattern('favorites:');
     // Top artists counts approved, not-ended events, so only a date change on one can shift it.
     if (updateData.datetime && eventData.status === 'approved') cache.clearPattern('artists:top:');
-
-    // 清除相關藝人的統計快取（編輯事件可能會影響藝人的活動統計）
-    if (eventData?.artists && Array.isArray(eventData.artists)) {
-      eventData.artists.forEach((artist: { id: string }) => {
-        cache.delete(`artist:${artist.id}:eventCount`);
-      });
-      // 清除統計快取
-      cache.clearPattern('artists:stats:');
-    }
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
     return toPublicEvent({
@@ -822,7 +771,6 @@ export class EventService {
 
     // 清除相關快取
     cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
     cache.delete(`event:${eventId}`);
     if (existingData.slug) cache.delete(`event:${existingData.slug}`);
     cache.clearPattern('admin:events:');
@@ -961,7 +909,6 @@ export class EventService {
 
     // 清除相關快取（只清一次，大幅減少 DB 負擔）
     cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
     cache.clearPattern('admin:events:');
     // 清除基礎快取，因為 activeEventIds 改變會影響統計
     cache.delete('artists:approved');
@@ -1116,7 +1063,6 @@ export class EventService {
 
     // 清除相關快取
     cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
     cache.delete(`event:${eventId}`);
     if (existingData.slug) cache.delete(`event:${existingData.slug}`);
     cache.clearPattern('admin:events:');
@@ -1201,7 +1147,6 @@ export class EventService {
 
     // 清除相關快取
     cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
     cache.delete(`event:${eventId}`);
     if (eventData.slug) cache.delete(`event:${eventData.slug}`);
     cache.clearPattern('admin:events:');
@@ -1331,33 +1276,6 @@ export class EventService {
         totalPages,
       },
     };
-  }
-
-  // 自動清理過期活動的方法（用於 Cloud Function）
-  async cleanupExpiredEvents(): Promise<void> {
-    this.checkFirebaseConfig();
-    const oneWeekAgo = Timestamp.fromDate(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
-
-    const expiredEvents = await withTimeoutAndRetry(() =>
-      this.collection.where('datetime.end', '<', oneWeekAgo).get()
-    );
-
-    if (!db) {
-      throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Firebase 問題，請檢查環境變數');
-    }
-
-    if (expiredEvents.size === 0) {
-      return;
-    }
-
-    const batch = db.batch();
-
-    expiredEvents.docs.forEach(doc => {
-      // 直接刪除過期活動（不再使用軟刪除）
-      batch.delete(doc.ref);
-    });
-
-    await batch.commit();
   }
 
   async incrementViewCount(eventId: string): Promise<void> {

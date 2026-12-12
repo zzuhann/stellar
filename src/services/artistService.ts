@@ -33,35 +33,6 @@ export class ArtistService {
     }
   }
 
-  async getApprovedArtists(): Promise<Artist[]> {
-    this.checkFirebaseConfig();
-
-    const cacheKey = 'artists:approved';
-    const cacheVersion = cache.version();
-    const cachedResult = cache.get<Artist[]>(cacheKey);
-    if (cachedResult) {
-      return cachedResult;
-    }
-
-    // 使用複合索引直接排序
-    const snapshot = await withTimeoutAndRetry(() =>
-      this.collection.where('status', '==', 'approved').orderBy('stageName', 'asc').get()
-    );
-
-    const sortedArtists = snapshot.docs.map(
-      doc =>
-        ({
-          id: doc.id,
-          ...doc.data(),
-        }) as Artist
-    );
-
-    // 設定 24 小時快取（基礎資料變動不頻繁）
-    cache.set(cacheKey, sortedArtists, 1440, cacheVersion);
-
-    return sortedArtists;
-  }
-
   async getPendingArtists(): Promise<Artist[]> {
     this.checkFirebaseConfig();
     const snapshot = await withTimeoutAndRetry(() =>
@@ -75,63 +46,6 @@ export class ArtistService {
           ...doc.data(),
         }) as Artist
     );
-  }
-
-  async getArtistsByStatus(
-    status?: 'approved' | 'pending' | 'rejected',
-    createdBy?: string
-  ): Promise<Artist[]> {
-    this.checkFirebaseConfig();
-    const cacheVersion = cache.version();
-
-    // 只有非 pending 狀態才快取
-    let cacheKey: string | null = null;
-    let ttl = 0;
-
-    if (status && status !== 'pending') {
-      cacheKey = `artists:status:${status}:${createdBy || 'all'}`;
-      ttl = status === 'approved' ? 1440 : 60; // approved: 24小時, rejected: 1小時
-
-      const cachedResult = cache.get<Artist[]>(cacheKey);
-      if (cachedResult) {
-        return cachedResult;
-      }
-    }
-
-    let query: Query = this.collection;
-
-    if (status) {
-      query = query.where('status', '==', status);
-    }
-
-    if (createdBy) {
-      query = query.where('createdBy', '==', createdBy);
-    }
-
-    const snapshot = await withTimeoutAndRetry(() => query.get());
-
-    const artists = snapshot.docs.map(
-      doc =>
-        ({
-          id: doc.id,
-          ...doc.data(),
-        }) as Artist
-    );
-
-    // 根據狀態決定排序方式
-    let result: Artist[];
-    if (status === 'pending') {
-      result = artists.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis()); // 最新的在前
-    } else {
-      result = artists.sort((a, b) => a.stageName.localeCompare(b.stageName)); // 藝名排序
-    }
-
-    // 設定快取（僅非 pending 狀態）
-    if (cacheKey && ttl > 0) {
-      cache.set(cacheKey, result, ttl, cacheVersion);
-    }
-
-    return result;
   }
 
   private generateSlugFromName(stageName: string): string {
@@ -189,7 +103,6 @@ export class ArtistService {
     await withTimeoutAndRetry(() => docRef.set(newArtist));
 
     // 清除相關快取（新增 pending 藝人會影響 pending 列表）
-    cache.clearPattern('artists:status:pending');
     cache.clearPattern('artists:filters:');
     cache.clearPattern('admin:artists:');
 
@@ -251,7 +164,6 @@ export class ArtistService {
     // 清除篩選快取（因為藝人狀態改變會影響篩選結果）
     cache.clearPattern('artists:filters:');
     // 清除狀態快取（因為藝人狀態改變會影響狀態查詢結果）
-    cache.clearPattern('artists:status:');
     cache.clearPattern('admin:artists:');
 
     // Status is persisted; send now so later steps failing cannot drop the mail
@@ -349,7 +261,6 @@ export class ArtistService {
     // 清除篩選快取（因為藝人資料改變會影響篩選結果）
     cache.clearPattern('artists:filters:');
     // 清除狀態快取（因為藝人資料改變會影響狀態查詢結果）
-    cache.clearPattern('artists:status:');
     cache.clearPattern('admin:artists:');
     // 注意：藝人資料改變不會影響統計結果，所以不需要清除統計快取
 
@@ -431,12 +342,9 @@ export class ArtistService {
 
     // 清除相關快取
     cache.delete('artists:approved');
-    cache.delete('artists:pending');
-    cache.delete('artists:rejected');
     // 清除篩選快取（因為藝人狀態改變會影響篩選結果）
     cache.clearPattern('artists:filters:');
     // 清除狀態快取（因為藝人狀態改變會影響狀態查詢結果）
-    cache.clearPattern('artists:status:');
     cache.clearPattern('admin:artists:');
     // 注意：藝人狀態改變不會影響統計結果，所以不需要清除統計快取
 
@@ -513,13 +421,11 @@ export class ArtistService {
 
     // 清除相關快取
     cache.delete('artists:approved');
-    cache.delete('artists:pending');
     cache.delete(`artist:${artistId}`);
     if (existingData?.slug) cache.delete(`artist:slug:${existingData.slug}`);
     // 清除篩選快取（因為藝人狀態改變會影響篩選結果）
     cache.clearPattern('artists:filters:');
     // 清除狀態快取（因為藝人狀態改變會影響狀態查詢結果）
-    cache.clearPattern('artists:status:');
     cache.clearPattern('admin:artists:');
     // 注意：resubmit 不會影響已審核藝人的統計，所以不需要清除統計快取
 
@@ -565,7 +471,6 @@ export class ArtistService {
     // 清除篩選快取（因為藝人刪除會影響篩選結果）
     cache.clearPattern('artists:filters:');
     // 清除狀態快取（因為藝人刪除會影響狀態查詢結果）
-    cache.clearPattern('artists:status:');
     cache.clearPattern('admin:artists:');
   }
 
@@ -608,7 +513,6 @@ export class ArtistService {
       // Clear shared caches once
       cache.delete('artists:approved');
       cache.clearPattern('artists:filters:');
-      cache.clearPattern('artists:status:');
       cache.clearPattern('admin:artists:');
     }
 

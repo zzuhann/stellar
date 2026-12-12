@@ -92,7 +92,7 @@ export function isPrivateOrReservedIp(ip: string): boolean {
 
 // 通過安全檢查後，實際應該拿去連線的 IP。用來把 assertSafePublicUrl 檢查當下驗證過的
 // IP「釘」在後續真正的連線上，見下方 fetchWithTimeout 對 DNS rebinding TOCTOU 的說明。
-export interface PinnedAddress {
+interface PinnedAddress {
   ip: string;
   family: 4 | 6;
 }
@@ -154,7 +154,7 @@ export async function assertSafePublicUrl(rawUrl: string): Promise<SafeUrlCheckR
 
 const MAX_REDIRECTS = 5;
 
-export type GuardedFetchFailureReason = 'blocked_host' | 'fetch_failed';
+type GuardedFetchFailureReason = 'blocked_host' | 'fetch_failed';
 
 // 刻意用扁平、欄位皆為 optional 的 interface，不用 discriminated union：
 // 這個專案的 tsconfig 是 `strict: false`（未開 strictNullChecks），

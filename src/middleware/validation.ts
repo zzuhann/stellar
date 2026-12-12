@@ -5,25 +5,11 @@ import { normalizeSocialHandles } from '../utils/socialHandle';
 import { isActiveTagSlug } from '../services/venueTags';
 import { getTaipeiDateString } from '../utils/taipeiDate';
 
-// 錯誤碼定義
-export const ERROR_CODES = {
-  VALIDATION_ERROR: 'VALIDATION_ERROR',
-} as const;
-
 // 通用驗證中間件
-export const validateRequest = (schema: {
-  body?: ZodSchema;
-  query?: ZodSchema;
-  params?: ZodSchema;
-}) => {
+export const validateRequest = (schema: { body?: ZodSchema; query?: ZodSchema }) => {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
       // 依序驗證，遇到錯誤立即停止
-      if (schema.params) {
-        const parsedParams = schema.params.parse(req.params);
-        Object.assign(req.params, parsedParams);
-      }
-
       if (schema.query) {
         const parsedQuery = schema.query.parse(req.query);
         Object.assign(req.query, parsedQuery);
@@ -45,7 +31,7 @@ export const validateRequest = (schema: {
 
         return res.status(400).json({
           error: firstError.message,
-          code: ERROR_CODES.VALIDATION_ERROR,
+          code: 'VALIDATION_ERROR',
           field: firstError.path.join('.'),
         });
       }

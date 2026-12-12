@@ -1,8 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 
-// /api/docs 的存取關卡：HTTP Basic Auth
-// （原本疊加 IP 白名單，但公網 IP 是動態的，IP 一換帳密就形同虛設，
-// 改為 Basic Auth 單一關卡。ipWhitelist.ts 邏輯保留但未套用在此路由）
+// /api/docs 的存取關卡：HTTP Basic Auth（不用 IP 白名單：公網 IP 是動態的）
 const DOCS_REALM = 'STELLAR API Docs';
 
 const sendUnauthorized = (res: Response): void => {
@@ -11,7 +9,7 @@ const sendUnauthorized = (res: Response): void => {
 };
 
 export const requireDocsAuth = (req: Request, res: Response, next: NextFunction): void => {
-  // 本地開發不設限，跟 restrictToWhitelistedIp 的 dev bypass 一致
+  // 本地開發不設限
   if (process.env.NODE_ENV !== 'production') {
     next();
     return;

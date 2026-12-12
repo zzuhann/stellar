@@ -46,11 +46,11 @@ const VIEW_WINDOW_DAYS = 90;
 
 // Composite sort scoring constants — see specs/features/venues/design-backend.md
 // Phase 2.8「分數正規化」段落。
-export const ACTIVE_WEEKS_WINDOW = 26;
-export const VIEW_CAP_FLOOR = 30; // viewCap 下限，避免資料少時 P90 過小讓大家輕易拿滿分
-export const VIEW_CAP_PERCENTILE = 0.9;
-export const NEW_VENUE_PROTECTION_WEEKS = 8;
-export const NEW_VENUE_DECAY_WEEKS = 2; // 保護期最後兩週線性降到 0
+const ACTIVE_WEEKS_WINDOW = 26;
+const VIEW_CAP_FLOOR = 30; // viewCap 下限，避免資料少時 P90 過小讓大家輕易拿滿分
+const VIEW_CAP_PERCENTILE = 0.9;
+const NEW_VENUE_PROTECTION_WEEKS = 8;
+const NEW_VENUE_DECAY_WEEKS = 2; // 保護期最後兩週線性降到 0
 
 const WEIGHT_ACTIVE_WEEKS = 0.45;
 const WEIGHT_VIEWS = 0.3;
@@ -59,7 +59,7 @@ const WEIGHT_NEW_VENUE = 0.25;
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), max);
 
-export const computeActiveWeeksScore = (activeWeeks: number): number =>
+const computeActiveWeeksScore = (activeWeeks: number): number =>
   Math.min(activeWeeks, ACTIVE_WEEKS_WINDOW) / ACTIVE_WEEKS_WINDOW;
 
 // 用 P90 而非最大值，爆紅場地只拿滿分、不會拉高上限壓縮其他場地

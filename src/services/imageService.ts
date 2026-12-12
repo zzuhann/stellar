@@ -13,7 +13,7 @@ export interface UploadResult {
   error?: string;
 }
 
-export type FetchImageFailureReason =
+type FetchImageFailureReason =
   | 'fetch_failed'
   | 'invalid_content_type'
   | 'unsupported_format'
