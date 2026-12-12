@@ -16,15 +16,9 @@ const parseMySubmissionsPaging = (req: AuthenticatedRequest) => {
 };
 
 export class UserController {
-  private userService: UserService;
-  private eventService: EventService;
-  private artistService: ArtistService;
-
-  constructor() {
-    this.userService = new UserService();
-    this.eventService = new EventService();
-    this.artistService = new ArtistService();
-  }
+  private userService = new UserService();
+  private eventService = new EventService();
+  private artistService = new ArtistService();
 
   // 取得用戶資料
   getUserProfile = async (req: AuthenticatedRequest, res: Response): Promise<void> => {

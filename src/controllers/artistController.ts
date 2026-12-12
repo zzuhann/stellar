@@ -5,11 +5,7 @@ import { ArtistFilterParams } from '../models/types';
 import { toPublicArtist, toPublicArtists } from '../utils/artistSanitizer';
 
 export class ArtistController {
-  private artistService: ArtistService;
-
-  constructor() {
-    this.artistService = new ArtistService();
-  }
+  private artistService = new ArtistService();
 
   // 取得藝人列表（支援進階篩選）
   getAllArtists = async (req: AuthenticatedRequest, res: Response): Promise<void> => {

@@ -16,11 +16,7 @@ type SearchEventsQuery = z.infer<typeof eventSchemas.search>;
 type TrendingEventsQuery = z.infer<typeof eventSchemas.trending>;
 
 export class EventController {
-  private eventService: EventService;
-
-  constructor() {
-    this.eventService = new EventService();
-  }
+  private eventService = new EventService();
 
   // 取得活動列表（支援進階篩選和分頁）
   getActiveEvents = async (req: AuthenticatedRequest, res: Response): Promise<void> => {

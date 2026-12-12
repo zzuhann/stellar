@@ -28,11 +28,7 @@ const PUBLIC_TAG_DICTIONARY = {
 };
 
 export class VenueController {
-  private venueService: VenueService;
-
-  constructor() {
-    this.venueService = new VenueService();
-  }
+  private venueService = new VenueService();
 
   createVenue = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const data = req.body as CreateVenueData;
@@ -59,49 +55,21 @@ export class VenueController {
     const { region, capacityRange, search, sort, status, limit, page, lat, lng } =
       (req.validatedQuery as GetVenuesQuery | undefined) ?? {};
 
-    const params: VenueFilterParams = {};
-
-    if (region) {
-      params.region = Array.isArray(region) ? region : [region];
-    }
-
-    if (capacityRange !== undefined) {
-      params.capacityRange = capacityRange;
-    }
-
-    if (search !== undefined) {
-      params.search = search;
-    }
-
-    if (sort !== undefined) {
-      params.sort = sort;
-    }
-
-    if (limit !== undefined) {
-      params.limit = limit;
-    }
-
-    // page 僅用於一般（非 random）查詢；random 模式不套用分頁，即使有帶也忽略
-    if (sort !== 'random' && page !== undefined) {
-      params.page = page;
-    }
-
-    if (status !== undefined) {
-      params.status = status;
-    }
-
-    // lat/lng 是否存在已由 route 層 validateRequest({ query: venueSchemas.getVenues })
-    // 的 Zod refine 保證（sort=distance 時必有值）；這裡的 if 只是 TypeScript narrowing，
-    // 不是業務驗證。sort 非 distance 時 schema 已在 preprocess 移除 lat/lng，不會走進這裡。
-    if (sort === 'distance' && lat !== undefined && lng !== undefined) {
-      params.userCoords = { lat, lng };
-    }
-
-    // 安全性：非管理員一律只能查詢 active 狀態的場地，
-    // 避免未登入或一般使用者透過 status 參數拿到 pending/rejected/inactive/all 等未公開資料
-    if (params.status && params.status !== 'active' && req.user?.role !== 'admin') {
-      params.status = 'active';
-    }
+    const params: VenueFilterParams = {
+      region: region ? (Array.isArray(region) ? region : [region]) : undefined,
+      capacityRange,
+      search,
+      sort,
+      limit,
+      // page 僅用於一般（非 random）查詢；random 模式不套用分頁，即使有帶也忽略
+      page: sort !== 'random' ? page : undefined,
+      // 安全性：非管理員一律只能查詢 active 狀態的場地，
+      // 避免未登入或一般使用者透過 status 參數拿到 pending/rejected/inactive/all 等未公開資料
+      status: status && status !== 'active' && req.user?.role !== 'admin' ? 'active' : status,
+      // lat/lng 在 sort=distance 時必有值（schema refine 保證）；這裡的檢查只是 TS narrowing
+      userCoords:
+        sort === 'distance' && lat !== undefined && lng !== undefined ? { lat, lng } : undefined,
+    };
 
     const result = await this.venueService.getVenues(params);
 
