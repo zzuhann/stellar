@@ -36,8 +36,6 @@
     "@aws-sdk/s3-request-presigner": "^3.1032.0",
     "@sentry/node": "^10.55.0",
     "cors": "^2.8.6",
-    "csv-parser": "^3.2.1",
-    "csv-writer": "^1.6.0",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-rate-limit": "^8.3.2",
