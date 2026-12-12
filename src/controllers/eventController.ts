@@ -7,7 +7,7 @@ import {
   ReservationEventsResponse,
   UpdateEventData,
 } from '../models/types';
-import { cache } from '../utils/cache';
+import { dedupView } from '../utils/dedupView';
 import { toPublicEvent } from '../utils/eventSanitizer';
 import { z } from 'zod';
 import { eventSchemas } from '../middleware/validation';
@@ -203,16 +203,7 @@ export class EventController {
   recordView = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     try {
       const id = req.params.id as string;
-      const ip = req.ip ?? 'unknown';
-
-      const dedupKey = `view_dedup:${ip}:${id}`;
-      if (cache.get(dedupKey) !== null) {
-        res.status(204).send();
-        return;
-      }
-
-      await this.eventService.incrementViewCount(id);
-      cache.set(dedupKey, true, 60);
+      await dedupView('view_dedup', req.ip, id, () => this.eventService.incrementViewCount(id));
       res.status(204).send();
     } catch (error) {
       if (error instanceof Error && error.message.includes('No document to update')) {

@@ -12,7 +12,7 @@ import {
   VenueFilterParams,
 } from '../models/types';
 import { sendVenueSubmissionNotification } from '../services/emailService';
-import { cache } from '../utils/cache';
+import { dedupView } from '../utils/dedupView';
 import { AppError } from '../utils/AppError';
 import { VENUE_TAG_GROUPS, VENUE_TAGS } from '../constants/venueTags';
 
@@ -126,15 +126,9 @@ export class VenueController {
   recordView = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     try {
       const id = String(req.params.id ?? '');
-      const dedupKey = `venue_view_dedup:${req.ip ?? 'unknown'}:${id}`;
-
-      if (cache.get(dedupKey) !== null) {
-        res.status(204).send();
-        return;
-      }
-
-      await this.venueService.incrementViewCount(id);
-      cache.set(dedupKey, true, 60);
+      await dedupView('venue_view_dedup', req.ip, id, () =>
+        this.venueService.incrementViewCount(id)
+      );
       res.status(204).send();
     } catch (error) {
       if (error instanceof Error && error.message.includes('No document to update')) {

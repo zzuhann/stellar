@@ -31,7 +31,33 @@ import {
   sendEventSubmissionNotification,
   sendEventRejectionEmails,
 } from './emailService';
+import { paginateMySubmissions } from '../utils/paginateMySubmissions';
 import { AppError } from '../utils/AppError';
+
+type SearchableEvent = Pick<CoffeeEvent, 'title' | 'artists' | 'description' | 'location'>;
+
+function filterBySearchAndRegion<E extends SearchableEvent>(
+  events: E[],
+  search?: string,
+  region?: string
+): E[] {
+  let result = events;
+  if (search) {
+    const searchTerm = search.toLowerCase();
+    result = result.filter(
+      event =>
+        event.title.toLowerCase().includes(searchTerm) ||
+        event.artists.some(artist => artist.name.toLowerCase().includes(searchTerm)) ||
+        (event.description && event.description.toLowerCase().includes(searchTerm)) ||
+        event.location.address.toLowerCase().includes(searchTerm)
+    );
+  }
+  if (region) {
+    const regionTerm = region.toLowerCase();
+    result = result.filter(event => event.location.address.toLowerCase().includes(regionTerm));
+  }
+  return result;
+}
 
 export class EventService {
   private collection = hasFirebaseConfig && db ? db.collection('coffeeEvents') : null;
@@ -158,23 +184,7 @@ export class EventService {
       );
     }
 
-    // 搜尋篩選
-    if (filters.search) {
-      const searchTerm = filters.search.toLowerCase();
-      events = events.filter(
-        event =>
-          event.title.toLowerCase().includes(searchTerm) ||
-          event.artists.some(artist => artist.name.toLowerCase().includes(searchTerm)) ||
-          (event.description && event.description.toLowerCase().includes(searchTerm)) ||
-          event.location.address.toLowerCase().includes(searchTerm)
-      );
-    }
-
-    // 地區篩選
-    if (filters.region) {
-      const regionTerm = filters.region.toLowerCase();
-      events = events.filter(event => event.location.address.toLowerCase().includes(regionTerm));
-    }
+    events = filterBySearchAndRegion(events, filters.search, filters.region);
 
     // 藝人篩選（在記憶體中進行）
     if (filters.artistId) {
@@ -225,36 +235,22 @@ export class EventService {
       toPublicEvents(sortedEvents.slice(skip, skip + limit))
     );
 
-    // 如果需要檢查收藏狀態
+    // 基礎資料已經使用 getWithLock 快取，這裡不需要額外快取
+    let eventsOut: Array<(typeof finalPaginatedEvents)[number] & { isFavorited?: boolean }> =
+      finalPaginatedEvents;
     if (userId) {
-      const eventIds = finalPaginatedEvents.map(e => e.id);
-      const favoritedEventIds = await this.userService.checkFavoritesBatch(userId, eventIds);
-
-      const eventsWithFavorite = finalPaginatedEvents.map(event => ({
+      const favoritedEventIds = await this.userService.checkFavoritesBatch(
+        userId,
+        finalPaginatedEvents.map(e => e.id)
+      );
+      eventsOut = finalPaginatedEvents.map(event => ({
         ...event,
         isFavorited: favoritedEventIds.has(event.id),
       }));
-
-      return {
-        events: eventsWithFavorite,
-        pagination: {
-          page,
-          limit,
-          total: filteredTotal,
-          totalPages: filteredTotalPages,
-        },
-        filters: {
-          search: filters.search,
-          artistId: filters.artistId,
-          status: filters.status,
-          region: filters.region,
-        },
-      };
     }
 
-    // 不需要額外快取，因為基礎資料已經使用 getWithLock 快取
     return {
-      events: finalPaginatedEvents,
+      events: eventsOut,
       pagination: {
         page,
         limit,
@@ -304,23 +300,7 @@ export class EventService {
       events = events.filter(event => event.artists.some(artist => artist.id === params.artistId));
     }
 
-    // 搜尋篩選
-    if (params.search) {
-      const searchTerm = params.search.toLowerCase();
-      events = events.filter(
-        event =>
-          event.title.toLowerCase().includes(searchTerm) ||
-          event.artists.some(artist => artist.name.toLowerCase().includes(searchTerm)) ||
-          (event.description && event.description.toLowerCase().includes(searchTerm)) ||
-          event.location.address.toLowerCase().includes(searchTerm)
-      );
-    }
-
-    // 地區篩選
-    if (params.region) {
-      const regionTerm = params.region.toLowerCase();
-      events = events.filter(event => event.location.address.toLowerCase().includes(regionTerm));
-    }
+    events = filterBySearchAndRegion(events, params.search, params.region);
 
     // 地圖視窗篩選
     let viewBounds: { minLat: number; maxLat: number; minLng: number; maxLng: number } | null =
@@ -1224,15 +1204,6 @@ export class EventService {
   }
 
   /** 與前端「我的投稿」一致：rejected 置頂，其餘依建立時間新到舊 */
-  private sortEventsForMySubmissionsList(events: CoffeeEvent[]): CoffeeEvent[] {
-    return [...events].sort((a, b) => {
-      const ar = a.status === 'rejected' ? 0 : 1;
-      const br = b.status === 'rejected' ? 0 : 1;
-      if (ar !== br) return ar - br;
-      return this.timestampToMillis(b.createdAt) - this.timestampToMillis(a.createdAt);
-    });
-  }
-
   /** 分頁取得當前用戶投稿活動（與 getFavorites 相同 page/limit 語意） */
   async getUserSubmittedEventsPaginated(
     userId: string,
@@ -1240,9 +1211,6 @@ export class EventService {
     limit = 20
   ): Promise<UserSubmissionsEventsListResponse> {
     this.checkFirebaseConfig();
-
-    const safePage = Math.max(1, page);
-    const safeLimit = Math.min(Math.max(1, limit), 100);
 
     const eventsSnapshot = await withTimeoutAndRetry(() =>
       this.collection.where('createdBy', '==', userId).get()
@@ -1256,26 +1224,10 @@ export class EventService {
         }) as CoffeeEvent
     );
 
-    const sorted = this.sortEventsForMySubmissionsList(events);
-
-    const pending = sorted.filter(e => e.status === 'pending').length;
-    const approved = sorted.filter(e => e.status === 'approved').length;
-    const total = sorted.length;
-    const totalPages = total === 0 ? 0 : Math.ceil(total / safeLimit);
-    const clampedPage = total === 0 ? 1 : Math.min(safePage, Math.max(1, totalPages));
-    const skipClamped = (clampedPage - 1) * safeLimit;
-    const pageItems = sorted.slice(skipClamped, skipClamped + safeLimit);
-
-    return {
-      events: toPublicEvents(pageItems),
-      summary: { total, pending, approved },
-      pagination: {
-        page: clampedPage,
-        limit: safeLimit,
-        total,
-        totalPages,
-      },
-    };
+    const { items, summary, pagination } = paginateMySubmissions(events, page, limit, e =>
+      this.timestampToMillis(e.createdAt)
+    );
+    return { events: toPublicEvents(items), summary, pagination };
   }
 
   async incrementViewCount(eventId: string): Promise<void> {

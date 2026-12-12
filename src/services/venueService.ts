@@ -274,6 +274,21 @@ export class VenueService {
     return viewsByVenue;
   }
 
+  private invalidateVenueDetail(id: string): void {
+    cache.delete(`venue:detail:${id}`);
+    cache.delete(`venue:admin:detail:${id}`);
+  }
+
+  private invalidateVenueList(): void {
+    cache.delete('venues:all');
+    cache.clearPattern('admin:venues:');
+  }
+
+  private invalidateVenue(id: string): void {
+    this.invalidateVenueList();
+    this.invalidateVenueDetail(id);
+  }
+
   async createVenue(data: CreateVenueData): Promise<VenueDetail> {
     return this.writeNewVenue(data);
   }
@@ -320,43 +335,8 @@ export class VenueService {
         ? pickLegacyTransit(data.transitStops)
         : { nearestMrt: data.nearestMrt ?? '', mrtWalkMinutes: data.mrtWalkMinutes ?? null };
 
-    await withTimeoutAndRetry(() =>
-      docRef.set({
-        name: data.name,
-        address: data.address,
-        region: normalizeRegion(data.region),
-        lat: data.lat ?? 0,
-        lng: data.lng ?? 0,
-        placeId: data.placeId ?? '',
-        ...legacyTransit,
-        ...(data.transitStops !== undefined ? { transitStops: data.transitStops } : {}),
-        capacityRange: data.capacityRange,
-        description: data.description ?? '',
-        hostTags: data.hostTags ?? [],
-        preferredContact: data.preferredContact,
-        ...(data.contactUrl !== undefined ? { contactUrl: data.contactUrl } : {}),
-        bookingFormUrl: data.bookingFormUrl ?? null,
-        coverPhoto: data.coverPhoto,
-        otherPhotos: data.otherPhotos ?? [],
-        socialMedia: data.socialMedia,
-        tags: data.tags ?? [],
-        sourceLinks: data.sourceLinks ?? [],
-        equipmentNote: data.equipmentNote ?? '',
-        infoUpdatedOn: data.infoUpdatedOn ?? null,
-        calendarUrl: data.calendarUrl ?? null,
-        ...(submission ? { submission } : {}),
-        status: 'pending',
-        eventCount: 0,
-        eventRefs: [],
-        createdAt: now,
-        updatedAt: now,
-      })
-    );
-
-    cache.clearPattern('admin:venues:');
-
-    return {
-      id: docRef.id,
+    // Fields written to Firestore and echoed in the response alike
+    const shared = {
       name: data.name,
       address: data.address,
       region: normalizeRegion(data.region),
@@ -364,12 +344,10 @@ export class VenueService {
       lng: data.lng ?? 0,
       placeId: data.placeId ?? '',
       ...legacyTransit,
-      transitStops: data.transitStops ?? null,
       capacityRange: data.capacityRange,
       description: data.description ?? '',
       hostTags: data.hostTags ?? [],
       preferredContact: data.preferredContact,
-      contactUrl: data.contactUrl,
       bookingFormUrl: data.bookingFormUrl ?? null,
       coverPhoto: data.coverPhoto,
       otherPhotos: data.otherPhotos ?? [],
@@ -378,8 +356,31 @@ export class VenueService {
       sourceLinks: data.sourceLinks ?? [],
       equipmentNote: data.equipmentNote ?? '',
       infoUpdatedOn: data.infoUpdatedOn ?? null,
-      status: 'pending',
+      status: 'pending' as const,
       eventCount: 0,
+    };
+
+    await withTimeoutAndRetry(() =>
+      docRef.set({
+        ...shared,
+        ...(data.transitStops !== undefined ? { transitStops: data.transitStops } : {}),
+        ...(data.contactUrl !== undefined ? { contactUrl: data.contactUrl } : {}),
+        calendarUrl: data.calendarUrl ?? null,
+        ...(submission ? { submission } : {}),
+        eventRefs: [],
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+
+    cache.clearPattern('admin:venues:');
+
+    // calendarUrl, eventRefs, timestamps and submission are deliberately not echoed back
+    return {
+      id: docRef.id,
+      ...shared,
+      transitStops: data.transitStops ?? null,
+      contactUrl: data.contactUrl,
       events: [],
     };
   }
@@ -391,10 +392,18 @@ export class VenueService {
     return withTimeStatus({ ...detail, tags: filterVisibleTags(detail.tags, today) }, today);
   }
 
-  private async getCachedVenueDetail(id: string): Promise<CachedVenueDetail | null> {
+  private getCachedVenueDetail(id: string): Promise<CachedVenueDetail | null> {
+    return this.loadCachedVenueDetail(id, false);
+  }
+
+  // The admin variant also exposes inactive venues, calendarUrl and the submission record
+  private async loadCachedVenueDetail(
+    id: string,
+    admin: boolean
+  ): Promise<CachedVenueDetail | null> {
     this.checkFirebaseConfig();
 
-    const cacheKey = `venue:detail:${id}`;
+    const cacheKey = admin ? `venue:admin:detail:${id}` : `venue:detail:${id}`;
     const cacheVersion = cache.version();
     const cached = cache.get<CachedVenueDetail>(cacheKey);
     if (cached) return cached;
@@ -404,7 +413,7 @@ export class VenueService {
 
     const d = doc.data()!;
     // Only active venues are visible to the public
-    if (d.status !== 'active') return null;
+    if (!admin && d.status !== 'active') return null;
 
     const eventRefs = (d.eventRefs ?? []) as DocumentReference[];
 
@@ -457,12 +466,14 @@ export class VenueService {
       sourceLinks: d.sourceLinks ?? [],
       equipmentNote: d.equipmentNote ?? '',
       infoUpdatedOn: d.infoUpdatedOn ?? null,
+      ...(admin ? { calendarUrl: d.calendarUrl ?? null } : {}),
       preferredContact: d.preferredContact ?? undefined,
       contactUrl: d.contactUrl ?? undefined,
       bookingFormUrl: d.bookingFormUrl ?? null,
       transitStops: d.transitStops ?? null,
       socialMedia: d.socialMedia ?? undefined,
       updatedAt: d.updatedAt ?? undefined,
+      ...(admin && d.submission ? { submission: d.submission as VenueSubmissionRecord } : {}),
       events,
     };
 
@@ -550,10 +561,7 @@ export class VenueService {
 
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
-    cache.delete('venues:all');
-    cache.delete(`venue:detail:${id}`);
-    cache.delete(`venue:admin:detail:${id}`);
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenue(id);
 
     return true;
   }
@@ -564,83 +572,8 @@ export class VenueService {
     return detail && withTimeStatus(detail, getTaipeiDateString(new Date()));
   }
 
-  private async getCachedAdminVenueDetail(id: string): Promise<CachedAdminVenueDetail | null> {
-    this.checkFirebaseConfig();
-
-    const cacheKey = `venue:admin:detail:${id}`;
-    const cacheVersion = cache.version();
-    const cached = cache.get<CachedAdminVenueDetail>(cacheKey);
-    if (cached) return cached;
-
-    const doc = await withTimeoutAndRetry(() => this.collection!.doc(id).get());
-    if (!doc.exists) return null;
-
-    const d = doc.data()!;
-
-    const eventRefs = (d.eventRefs ?? []) as DocumentReference[];
-
-    let events: VenueEventCardBase[] = [];
-
-    if (eventRefs.length > 0) {
-      const eventDocs = await withTimeoutAndRetry(() => db!.getAll(...eventRefs));
-
-      events = filterOutCorruptedDatetime(
-        eventDocs
-          .filter(ev => ev.exists && ev.data()?.status === 'approved')
-          .map(ev => ({ ...ev.data(), id: ev.id }) as DocumentData & { id: string })
-      )
-        .map(e => {
-          const artists = (e.artists ?? []) as Array<{ name: string }>;
-          const start = e.datetime.start as Timestamp;
-          const end = e.datetime.end as Timestamp;
-          return {
-            id: e.id,
-            title: e.title ?? '',
-            artistName: artists.map(a => a.name).join(' x '),
-            startDate: start.toDate().toISOString(),
-            endDate: end.toDate().toISOString(),
-            coverImage: e.mainImage ?? '',
-            slug: (e.slug as string | null | undefined) ?? null,
-            ...(e.untilGone === true && { untilGone: true }),
-          };
-        })
-        .sort((a, b) => (b.startDate > a.startDate ? 1 : b.startDate < a.startDate ? -1 : 0));
-    }
-
-    const detail: CachedAdminVenueDetail = {
-      id: doc.id,
-      name: d.name ?? '',
-      address: d.address ?? '',
-      region: normalizeRegion(d.region ?? ''),
-      lat: d.lat ?? 0,
-      lng: d.lng ?? 0,
-      placeId: d.placeId ?? '',
-      nearestMrt: d.nearestMrt ?? '',
-      mrtWalkMinutes: d.mrtWalkMinutes ?? null,
-      capacityRange: d.capacityRange ?? null,
-      eventCount: d.eventCount ?? 0,
-      coverPhoto: d.coverPhoto ?? '',
-      otherPhotos: d.otherPhotos ?? [],
-      status: (d.status as VenueStatus) ?? 'pending',
-      description: d.description ?? '',
-      hostTags: d.hostTags ?? [],
-      tags: d.tags ?? [],
-      sourceLinks: d.sourceLinks ?? [],
-      equipmentNote: d.equipmentNote ?? '',
-      infoUpdatedOn: d.infoUpdatedOn ?? null,
-      calendarUrl: d.calendarUrl ?? null,
-      preferredContact: d.preferredContact ?? undefined,
-      contactUrl: d.contactUrl ?? undefined,
-      bookingFormUrl: d.bookingFormUrl ?? null,
-      transitStops: d.transitStops ?? null,
-      socialMedia: d.socialMedia ?? undefined,
-      updatedAt: d.updatedAt ?? undefined,
-      ...(d.submission ? { submission: d.submission as VenueSubmissionRecord } : {}),
-      events,
-    };
-
-    cache.set(cacheKey, detail, 1440, cacheVersion);
-    return detail;
+  private getCachedAdminVenueDetail(id: string): Promise<CachedAdminVenueDetail | null> {
+    return this.loadCachedVenueDetail(id, true) as Promise<CachedAdminVenueDetail | null>;
   }
 
   async permanentDeleteVenue(id: string): Promise<'not_found' | 'has_events' | 'deleted'> {
@@ -656,10 +589,7 @@ export class VenueService {
 
     await withTimeoutAndRetry(() => docRef.delete());
 
-    cache.delete('venues:all');
-    cache.delete(`venue:detail:${id}`);
-    cache.delete(`venue:admin:detail:${id}`);
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenue(id);
 
     return 'deleted';
   }
@@ -678,10 +608,7 @@ export class VenueService {
       })
     );
 
-    cache.delete('venues:all');
-    cache.delete(`venue:detail:${id}`);
-    cache.delete(`venue:admin:detail:${id}`);
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenue(id);
 
     return true;
   }
@@ -703,8 +630,7 @@ export class VenueService {
       await syncEventVenue(eventDoc.id);
     }
 
-    cache.delete('venues:all');
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenueList();
   }
 
   /**
@@ -732,18 +658,13 @@ export class VenueService {
         if (placeId) {
           await this.onVenueApproved(venueId, placeId);
         }
-        cache.delete(`venue:detail:${venueId}`);
-        cache.delete(`venue:admin:detail:${venueId}`);
-      } else {
-        cache.delete(`venue:detail:${venueId}`);
-        cache.delete(`venue:admin:detail:${venueId}`);
       }
+      this.invalidateVenueDetail(venueId);
 
       processed++;
     }
 
-    cache.delete('venues:all');
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenueList();
     return processed;
   }
 
@@ -767,13 +688,11 @@ export class VenueService {
         docRef.update({ status, updatedAt: FieldValue.serverTimestamp() })
       );
 
-      cache.delete(`venue:detail:${venueId}`);
-      cache.delete(`venue:admin:detail:${venueId}`);
+      this.invalidateVenueDetail(venueId);
       processed++;
     }
 
-    cache.delete('venues:all');
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenueList();
     return processed;
   }
 

@@ -1,9 +1,4 @@
-import { fetchWithRetry } from '../controllers/placesController';
-
-// ⚠️ 與 placesController.ts 的 autocomplete/placeDetails 呼叫邏輯重複。
-// design-backend.md 建議把 placesController 也改成呼叫這裡的共用函式，但那牽動既有公開
-// /api/places/* 端點的行為，風險與本功能不成比例，Phase A 先求有、不做那層重構，
-// 待有實際需要再合併（design-backend.md〈地點解析邏輯〉已明確允許這個折衷）。
+import { googleAutocomplete, googlePlaceDetails } from './googlePlacesService';
 
 export interface ParsedLocation {
   name: string;
@@ -36,19 +31,9 @@ export async function resolveLocation(text: string): Promise<ParsedLocation | nu
   const trimmed = text.trim();
   if (!apiKey || !trimmed) return null;
 
-  const referer = process.env.FRONTEND_URL || 'http://localhost:3000';
-
   let autocompleteRes: globalThis.Response;
   try {
-    autocompleteRes = await fetchWithRetry('https://places.googleapis.com/v1/places:autocomplete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, Referer: referer },
-      body: JSON.stringify({
-        input: trimmed,
-        languageCode: 'zh-TW',
-        includedRegionCodes: ['tw'],
-      }),
-    });
+    autocompleteRes = await googleAutocomplete(apiKey, trimmed);
   } catch (error) {
     console.warn('Places autocomplete 呼叫失敗:', error);
     return null;
@@ -61,16 +46,10 @@ export async function resolveLocation(text: string): Promise<ParsedLocation | nu
 
   let detailsRes: globalThis.Response;
   try {
-    detailsRes = await fetchWithRetry(
-      `https://places.googleapis.com/v1/places/${placeId}?languageCode=zh-TW`,
-      {
-        method: 'GET',
-        headers: {
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask': 'location,formattedAddress,displayName,addressComponents',
-          Referer: referer,
-        },
-      }
+    detailsRes = await googlePlaceDetails(
+      apiKey,
+      placeId,
+      'location,formattedAddress,displayName,addressComponents'
     );
   } catch (error) {
     console.warn('Places details 呼叫失敗:', error);

@@ -1,5 +1,9 @@
 import { Request, Response } from 'express';
-import { fetchWithRetry } from '../services/googlePlacesService';
+import {
+  fetchWithRetry,
+  googleAutocomplete,
+  googlePlaceDetails,
+} from '../services/googlePlacesService';
 
 // Re-export so existing importers and tests keep their path
 export { fetchWithRetry };
@@ -52,19 +56,7 @@ export class PlacesController {
     }
 
     const referer = process.env.FRONTEND_URL || 'http://localhost:3000';
-    const response = await fetchWithRetry('https://places.googleapis.com/v1/places:autocomplete', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': this.apiKey,
-        Referer: referer,
-      },
-      body: JSON.stringify({
-        input,
-        languageCode: 'zh-TW', // 繁體中文回應
-        includedRegionCodes: ['tw'], // 限制台灣地區（不限制地理範圍）
-      }),
-    });
+    const response = await googleAutocomplete(this.apiKey, input);
 
     const data = await response.json();
 
@@ -111,19 +103,11 @@ export class PlacesController {
       throw new AppError(400, 'VALIDATION_ERROR', 'Place ID is required', 'placeId');
     }
 
-    const referer = process.env.FRONTEND_URL || 'http://localhost:3000';
-    const response = await fetchWithRetry(
-      // Public route: encode so a decoded "../" in placeId can't reach other Google paths
-      `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId as string)}?languageCode=zh-TW`,
-      {
-        method: 'GET',
-        headers: {
-          'X-Goog-Api-Key': this.apiKey,
-          // types is Essentials tier like location/formattedAddress; no extra cost
-          'X-Goog-FieldMask': 'location,formattedAddress,displayName,addressComponents,types',
-          Referer: referer,
-        },
-      }
+    // types is Essentials tier like location/formattedAddress; no extra cost
+    const response = await googlePlaceDetails(
+      this.apiKey,
+      placeId as string,
+      'location,formattedAddress,displayName,addressComponents,types'
     );
 
     if (response.ok) {

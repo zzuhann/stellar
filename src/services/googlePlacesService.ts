@@ -41,6 +41,43 @@ export async function fetchWithRetry(
   throw lastError ?? new Error('fetchWithRetry failed with no error captured');
 }
 
+const refererHeader = () => process.env.FRONTEND_URL || 'http://localhost:3000';
+
+export function googleAutocomplete(apiKey: string, input: string): Promise<globalThis.Response> {
+  return fetchWithRetry('https://places.googleapis.com/v1/places:autocomplete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': apiKey,
+      Referer: refererHeader(),
+    },
+    body: JSON.stringify({
+      input,
+      languageCode: 'zh-TW', // 繁體中文回應
+      includedRegionCodes: ['tw'], // 限制台灣地區（不限制地理範圍）
+    }),
+  });
+}
+
+export function googlePlaceDetails(
+  apiKey: string,
+  placeId: string,
+  fieldMask: string
+): Promise<globalThis.Response> {
+  return fetchWithRetry(
+    // Encode so a decoded "../" in placeId can't reach other Google paths
+    `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=zh-TW`,
+    {
+      method: 'GET',
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': fieldMask,
+        Referer: refererHeader(),
+      },
+    }
+  );
+}
+
 export interface GooglePlaceInfo {
   placeId: string;
   lat: number;
@@ -67,16 +104,10 @@ export async function fetchPlaceInfo(placeId: string): Promise<GooglePlaceInfo> 
 
   let data: GooglePlaceInfoResponse;
   try {
-    const response = await fetchWithRetry(
-      `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=zh-TW`,
-      {
-        method: 'GET',
-        headers: {
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask': 'id,location,formattedAddress,displayName,types',
-          Referer: process.env.FRONTEND_URL || 'http://localhost:3000',
-        },
-      }
+    const response = await googlePlaceDetails(
+      apiKey,
+      placeId,
+      'id,location,formattedAddress,displayName,types'
     );
     if (!response.ok) throw lookupFailed();
     data = (await response.json()) as GooglePlaceInfoResponse;

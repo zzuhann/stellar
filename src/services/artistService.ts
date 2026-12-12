@@ -20,6 +20,7 @@ import {
 } from './emailService';
 import { UserService } from './userService';
 import { EventService } from './eventService';
+import { paginateMySubmissions } from '../utils/paginateMySubmissions';
 import { AppError } from '../utils/AppError';
 
 export class ArtistService {
@@ -599,15 +600,7 @@ export class ArtistService {
     const snapshot = await withTimeoutAndRetry(() => query.get());
     const artists = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }) as Artist);
 
-    const withCount: ArtistWithEventCount[] = this.filterArtistsInMemory(artists, filters).map(
-      artist => ({ ...artist, coffeeEventCount: artist.activeEventIds?.length ?? 0 })
-    );
-
-    const sortedArtists = this.sortArtists(
-      withCount,
-      filters.sortBy,
-      filters.sortOrder
-    ) as ArtistWithEventCount[];
+    const sortedArtists = this.filterAndSort(artists, filters);
     cache.set(cacheKey, sortedArtists, 240, cacheVersion);
 
     return sortedArtists;
@@ -630,11 +623,13 @@ export class ArtistService {
       cache.set('artists:approved', approvedArtists, 1440, cacheVersion);
     }
 
-    const withCount: ArtistWithEventCount[] = this.filterArtistsInMemory(
-      approvedArtists,
-      filters
-    ).map(artist => ({ ...artist, coffeeEventCount: artist.activeEventIds?.length ?? 0 }));
+    return this.filterAndSort(approvedArtists, filters);
+  }
 
+  private filterAndSort(artists: Artist[], filters: ArtistFilterParams): ArtistWithEventCount[] {
+    const withCount: ArtistWithEventCount[] = this.filterArtistsInMemory(artists, filters).map(
+      artist => ({ ...artist, coffeeEventCount: artist.activeEventIds?.length ?? 0 })
+    );
     return this.sortArtists(withCount, filters.sortBy, filters.sortOrder) as ArtistWithEventCount[];
   }
 
@@ -691,10 +686,6 @@ export class ArtistService {
     });
   }
 
-  private timestampToMillis(timestamp: Timestamp): number {
-    return timestamp.toMillis();
-  }
-
   // 私有方法：基本藝人排序
   private sortArtists(
     artists: Artist[],
@@ -720,20 +711,7 @@ export class ArtistService {
         }
 
         // 次要排序：生咖數量相同時，按生日排序 (生日早的在前)
-        if (a.birthday && b.birthday) {
-          const [, aMonth, aDay] = a.birthday.split('-').map(Number);
-          const [, bMonth, bDay] = b.birthday.split('-').map(Number);
-          const aDate = aMonth * 100 + aDay; // 例：0218
-          const bDate = bMonth * 100 + bDay; // 例：0222
-          return aDate - bDate; // 218 - 222 = -4，所以 2/18 排在前面
-        } else if (a.birthday && !b.birthday) {
-          return -1; // 有生日的排前面
-        } else if (!a.birthday && b.birthday) {
-          return 1; // 有生日的排前面
-        } else {
-          // 都沒生日，按藝名排序
-          return a.stageName.localeCompare(b.stageName);
-        }
+        return this.compareBirthday(a, b, 'asc');
       });
     }
 
@@ -746,7 +724,7 @@ export class ArtistService {
           comparison = a.stageName.localeCompare(b.stageName);
           break;
         case 'createdAt':
-          comparison = this.timestampToMillis(a.createdAt) - this.timestampToMillis(b.createdAt);
+          comparison = a.createdAt.toMillis() - b.createdAt.toMillis();
           break;
         default:
           comparison = a.stageName.localeCompare(b.stageName);
@@ -758,39 +736,19 @@ export class ArtistService {
 
   // 私有方法：專門的生日排序
   private sortByBirthday(artists: Artist[], sortOrder: 'asc' | 'desc' = 'asc'): Artist[] {
-    return [...artists].sort((a, b) => {
-      // 有生日的排在沒有生日的前面
-      if (a.birthday && !b.birthday) return -1;
-      if (!a.birthday && b.birthday) return 1;
-
-      // 都沒有生日時，按藝名排序
-      if (!a.birthday && !b.birthday) {
-        return a.stageName.localeCompare(b.stageName);
-      }
-
-      // 都有生日時，按月日排序（忽略年份）
-      if (a.birthday && b.birthday) {
-        const [, aMonth, aDay] = a.birthday.split('-').map(Number);
-        const [, bMonth, bDay] = b.birthday.split('-').map(Number);
-        const aDate = aMonth * 100 + aDay; // 例：0218
-        const bDate = bMonth * 100 + bDay; // 例：0222
-
-        const comparison = aDate - bDate;
-        return sortOrder === 'desc' ? -comparison : comparison;
-      }
-
-      return 0;
-    });
+    return [...artists].sort((a, b) => this.compareBirthday(a, b, sortOrder));
   }
 
-  /** 與前端「我的投稿」一致：rejected 置頂，其餘依建立時間新到舊 */
-  private sortArtistsForMySubmissionsList(artists: Artist[]): Artist[] {
-    return [...artists].sort((a, b) => {
-      const ar = a.status === 'rejected' ? 0 : 1;
-      const br = b.status === 'rejected' ? 0 : 1;
-      if (ar !== br) return ar - br;
-      return this.timestampToMillis(b.createdAt) - this.timestampToMillis(a.createdAt);
-    });
+  // 有生日的排前面；都沒生日按藝名；都有生日按月日（忽略年份）
+  private compareBirthday(a: Artist, b: Artist, sortOrder: 'asc' | 'desc'): number {
+    if (a.birthday && !b.birthday) return -1;
+    if (!a.birthday && b.birthday) return 1;
+    if (!a.birthday || !b.birthday) return a.stageName.localeCompare(b.stageName);
+
+    const [, aMonth, aDay] = a.birthday.split('-').map(Number);
+    const [, bMonth, bDay] = b.birthday.split('-').map(Number);
+    const comparison = aMonth * 100 + aDay - (bMonth * 100 + bDay);
+    return sortOrder === 'desc' ? -comparison : comparison;
   }
 
   /** 分頁取得當前用戶投稿藝人（與 getFavorites 相同 page/limit 語意） */
@@ -800,9 +758,6 @@ export class ArtistService {
     limit = 20
   ): Promise<UserSubmissionsArtistsListResponse> {
     this.checkFirebaseConfig();
-
-    const safePage = Math.max(1, page);
-    const safeLimit = Math.min(Math.max(1, limit), 100);
 
     const snapshot = await withTimeoutAndRetry(() =>
       this.collection.where('createdBy', '==', userId).get()
@@ -816,26 +771,10 @@ export class ArtistService {
         }) as Artist
     );
 
-    const sorted = this.sortArtistsForMySubmissionsList(artists);
-
-    const pending = sorted.filter(a => a.status === 'pending').length;
-    const approved = sorted.filter(a => a.status === 'approved').length;
-    const total = sorted.length;
-    const totalPages = total === 0 ? 0 : Math.ceil(total / safeLimit);
-    const clampedPage = total === 0 ? 1 : Math.min(safePage, Math.max(1, totalPages));
-    const skipClamped = (clampedPage - 1) * safeLimit;
-    const pageItems = sorted.slice(skipClamped, skipClamped + safeLimit);
-
-    return {
-      artists: pageItems,
-      summary: { total, pending, approved },
-      pagination: {
-        page: clampedPage,
-        limit: safeLimit,
-        total,
-        totalPages,
-      },
-    };
+    const { items, summary, pagination } = paginateMySubmissions(artists, page, limit, a =>
+      a.createdAt.toMillis()
+    );
+    return { artists: items, summary, pagination };
   }
 
   /**

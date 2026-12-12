@@ -6,6 +6,15 @@ import { ArtistService } from '../services/artistService';
 import { FavoriteFilterParams } from '../models/types';
 import { AppError } from '../utils/AppError';
 
+const parseMySubmissionsPaging = (req: AuthenticatedRequest) => {
+  const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
+  const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+  return {
+    page: Number.isFinite(page) ? page : 1,
+    limit: Number.isFinite(limit) ? limit : 20,
+  };
+};
+
 export class UserController {
   private userService: UserService;
   private eventService: EventService;
@@ -50,28 +59,16 @@ export class UserController {
   getMySubmittedEvents = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
 
-    const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
-    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
-
-    const result = await this.eventService.getUserSubmittedEventsPaginated(
-      userId,
-      Number.isFinite(page) ? page : 1,
-      Number.isFinite(limit) ? limit : 20
-    );
+    const { page, limit } = parseMySubmissionsPaging(req);
+    const result = await this.eventService.getUserSubmittedEventsPaginated(userId, page, limit);
     res.json(result);
   };
 
   getMySubmittedArtists = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
 
-    const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
-    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
-
-    const result = await this.artistService.getUserSubmittedArtistsPaginated(
-      userId,
-      Number.isFinite(page) ? page : 1,
-      Number.isFinite(limit) ? limit : 20
-    );
+    const { page, limit } = parseMySubmissionsPaging(req);
+    const result = await this.artistService.getUserSubmittedArtistsPaginated(userId, page, limit);
     res.json(result);
   };
 

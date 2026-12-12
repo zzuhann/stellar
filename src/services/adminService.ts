@@ -55,216 +55,141 @@ export class AdminService {
     return { page, limit, skip };
   }
 
-  async getAdminEvents(params: AdminQueryParams): Promise<AdminPaginatedResponse<CoffeeEvent>> {
-    this.checkFirebaseConfig();
+  // id first, then slug; null when neither was given so the caller falls through to the list
+  private async findByIdOrSlug<T>(
+    collection: FirebaseFirestore.CollectionReference,
+    params: AdminQueryParams,
+    toItem: (id: string, data: FirebaseFirestore.DocumentData) => T
+  ): Promise<AdminPaginatedResponse<T> | null> {
+    const limit = params.limit ?? 20;
+    const single = (item: T | null): AdminPaginatedResponse<T> =>
+      item
+        ? { data: [item], pagination: { page: 1, limit, total: 1, totalPages: 1 } }
+        : { data: [], pagination: { page: 1, limit, total: 0, totalPages: 0 } };
 
-    // id 精確查詢，優先處理
     if (params.id) {
-      const doc = await withTimeoutAndRetry(() => this.eventsCollection!.doc(params.id!).get());
-      if (!doc.exists) {
-        return {
-          data: [],
-          pagination: { page: 1, limit: params.limit ?? 20, total: 0, totalPages: 0 },
-        };
-      }
-      const event = withNormalizedSource({ id: doc.id, ...doc.data() } as CoffeeEvent);
-      return {
-        data: [event],
-        pagination: { page: 1, limit: params.limit ?? 20, total: 1, totalPages: 1 },
-      };
+      const doc = await withTimeoutAndRetry(() => collection.doc(params.id!).get());
+      return single(doc.exists ? toItem(doc.id, doc.data()!) : null);
     }
 
-    // slug 精確查詢
     if (params.slug) {
       const snapshot = await withTimeoutAndRetry(() =>
-        this.eventsCollection!.where('slug', '==', params.slug).limit(1).get()
+        collection.where('slug', '==', params.slug).limit(1).get()
       );
-      if (snapshot.empty) {
-        return {
-          data: [],
-          pagination: { page: 1, limit: params.limit ?? 20, total: 0, totalPages: 0 },
-        };
-      }
-      const event = withNormalizedSource({
-        id: snapshot.docs[0].id,
-        ...snapshot.docs[0].data(),
-      } as CoffeeEvent);
-      return {
-        data: [event],
-        pagination: { page: 1, limit: params.limit ?? 20, total: 1, totalPages: 1 },
-      };
+      return single(snapshot.empty ? null : toItem(snapshot.docs[0].id, snapshot.docs[0].data()));
     }
 
+    return null;
+  }
+
+  // Loads all docs for the status (cached), then filters and paginates in memory
+  private async listWithCache<T extends { createdAt?: { toMillis?: () => number } }>(
+    collection: FirebaseFirestore.CollectionReference,
+    kind: string,
+    params: { status?: string; search?: string; page?: number; limit?: number },
+    toItem: (id: string, data: FirebaseFirestore.DocumentData) => T,
+    matchesSearch: (item: T, term: string) => boolean,
+    finalize: (item: T) => T = item => item
+  ): Promise<AdminPaginatedResponse<T>> {
     const { page, limit, skip } = this.resolvePagination(params);
 
-    // Fetch all events for the given status, using in-memory cache to reduce Firestore reads
-    const cacheKey = params.status ? `admin:events:status:${params.status}` : 'admin:events:all';
+    // Fetch all docs for the given status, using in-memory cache to reduce Firestore reads
+    const cacheKey = params.status ? `admin:${kind}:status:${params.status}` : `admin:${kind}:all`;
     const cacheVersion = cache.version();
-    let events = cache.get<CoffeeEvent[]>(cacheKey);
+    let items = cache.get<T[]>(cacheKey);
 
-    if (!events) {
-      let baseQuery: FirebaseFirestore.Query = this.eventsCollection!;
+    if (!items) {
+      let baseQuery: FirebaseFirestore.Query = collection;
       if (params.status) {
         baseQuery = baseQuery.where('status', '==', params.status);
       }
 
       const snapshot = await withTimeoutAndRetry(() => baseQuery.get());
-      events = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }) as CoffeeEvent);
+      items = snapshot.docs.map(doc => toItem(doc.id, doc.data()));
 
-      events.sort((a, b) => {
+      items.sort((a, b) => {
         const aMs = a.createdAt?.toMillis?.() ?? 0;
         const bMs = b.createdAt?.toMillis?.() ?? 0;
         return bMs - aMs;
       });
 
-      cache.set(cacheKey, events, ADMIN_CACHE_TTL_MINUTES, cacheVersion);
+      cache.set(cacheKey, items, ADMIN_CACHE_TTL_MINUTES, cacheVersion);
     }
 
     // Apply search filter in memory (not cached, since search terms vary widely)
-    let filtered = events;
+    let filtered = items;
     if (params.search) {
       const term = params.search.toLowerCase();
-      filtered = events.filter(e => e.title?.toLowerCase().includes(term));
+      filtered = items.filter(item => matchesSearch(item, term));
     }
 
     const total = filtered.length;
     const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
     return {
-      // Normalize after the cache read so cached raw docs are never mutated
-      data: filtered.slice(skip, skip + limit).map(withNormalizedSource),
+      data: filtered.slice(skip, skip + limit).map(finalize),
       pagination: { page, limit, total, totalPages },
     };
+  }
+
+  async getAdminEvents(params: AdminQueryParams): Promise<AdminPaginatedResponse<CoffeeEvent>> {
+    this.checkFirebaseConfig();
+
+    const toEvent = (id: string, data: FirebaseFirestore.DocumentData) =>
+      ({ id, ...data }) as CoffeeEvent;
+    const exact = await this.findByIdOrSlug(this.eventsCollection!, params, (id, data) =>
+      withNormalizedSource(toEvent(id, data))
+    );
+    if (exact) return exact;
+
+    // Normalize after the cache read so cached raw docs are never mutated
+    return this.listWithCache(
+      this.eventsCollection!,
+      'events',
+      params,
+      toEvent,
+      (e, term) => !!e.title?.toLowerCase().includes(term),
+      withNormalizedSource
+    );
   }
 
   async getAdminArtists(params: AdminQueryParams): Promise<AdminPaginatedResponse<Artist>> {
     this.checkFirebaseConfig();
 
-    // id 精確查詢，優先處理
-    if (params.id) {
-      const doc = await withTimeoutAndRetry(() => this.artistsCollection!.doc(params.id!).get());
-      if (!doc.exists) {
-        return {
-          data: [],
-          pagination: { page: 1, limit: params.limit ?? 20, total: 0, totalPages: 0 },
-        };
-      }
-      const artist = { id: doc.id, ...doc.data() } as Artist;
-      return {
-        data: [artist],
-        pagination: { page: 1, limit: params.limit ?? 20, total: 1, totalPages: 1 },
-      };
-    }
+    const toArtist = (id: string, data: FirebaseFirestore.DocumentData) =>
+      ({ id, ...data }) as Artist;
+    const exact = await this.findByIdOrSlug(this.artistsCollection!, params, toArtist);
+    if (exact) return exact;
 
-    // slug 精確查詢
-    if (params.slug) {
-      const snapshot = await withTimeoutAndRetry(() =>
-        this.artistsCollection!.where('slug', '==', params.slug).limit(1).get()
-      );
-      if (snapshot.empty) {
-        return {
-          data: [],
-          pagination: { page: 1, limit: params.limit ?? 20, total: 0, totalPages: 0 },
-        };
-      }
-      const artist = { id: snapshot.docs[0].id, ...snapshot.docs[0].data() } as Artist;
-      return {
-        data: [artist],
-        pagination: { page: 1, limit: params.limit ?? 20, total: 1, totalPages: 1 },
-      };
-    }
-
-    const { page, limit, skip } = this.resolvePagination(params);
-
-    // Fetch all artists for the given status, using in-memory cache to reduce Firestore reads
-    const cacheKey = params.status ? `admin:artists:status:${params.status}` : 'admin:artists:all';
-    const cacheVersion = cache.version();
-    let artists = cache.get<Artist[]>(cacheKey);
-
-    if (!artists) {
-      let baseQuery: FirebaseFirestore.Query = this.artistsCollection!;
-      if (params.status) {
-        baseQuery = baseQuery.where('status', '==', params.status);
-      }
-
-      const snapshot = await withTimeoutAndRetry(() => baseQuery.get());
-      artists = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }) as Artist);
-
-      artists.sort((a, b) => {
-        const aMs = a.createdAt?.toMillis?.() ?? 0;
-        const bMs = b.createdAt?.toMillis?.() ?? 0;
-        return bMs - aMs;
-      });
-
-      cache.set(cacheKey, artists, ADMIN_CACHE_TTL_MINUTES, cacheVersion);
-    }
-
-    // Apply search filter in memory (not cached, since search terms vary widely)
-    let filtered = artists;
-    if (params.search) {
-      const term = params.search.toLowerCase();
-      filtered = artists.filter(
-        a =>
+    return this.listWithCache(
+      this.artistsCollection!,
+      'artists',
+      params,
+      toArtist,
+      (a, term) =>
+        !!(
           a.stageName?.toLowerCase().includes(term) ||
           (a.stageNameZh && a.stageNameZh.toLowerCase().includes(term)) ||
           (a.groupNames && a.groupNames.some(g => g.toLowerCase().includes(term))) ||
           (a.realName && a.realName.toLowerCase().includes(term))
-      );
-    }
-
-    const total = filtered.length;
-    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
-    return {
-      data: filtered.slice(skip, skip + limit),
-      pagination: { page, limit, total, totalPages },
-    };
+        )
+    );
   }
 
   async getAdminVenues(params: AdminVenueQueryParams): Promise<AdminPaginatedResponse<Venue>> {
     this.checkFirebaseConfig();
 
-    const { page, limit, skip } = this.resolvePagination(params);
-
-    // Fetch all venues for the given status, using in-memory cache to reduce Firestore reads
-    const cacheKey = params.status ? `admin:venues:status:${params.status}` : 'admin:venues:all';
-    const cacheVersion = cache.version();
-    let venues = cache.get<Venue[]>(cacheKey);
-
-    if (!venues) {
-      let baseQuery: FirebaseFirestore.Query = this.venuesCollection!;
-      if (params.status) {
-        baseQuery = baseQuery.where('status', '==', params.status);
-      }
-
-      const snapshot = await withTimeoutAndRetry(() => baseQuery.get());
+    return this.listWithCache(
+      this.venuesCollection!,
+      'venues',
+      params,
       // Legacy docs have no tags field; keep the Venue contract (tags is always an array)
       // submission is admin-detail only; keep it out of list responses and this cache
-      venues = snapshot.docs.map(doc => {
-        const data = { ...doc.data() };
+      (id, raw) => {
+        const data = { ...raw };
         delete data.submission;
-        return { id: doc.id, tags: [], ...data } as Venue;
-      });
-
-      venues.sort((a, b) => {
-        const aMs = a.createdAt?.toMillis?.() ?? 0;
-        const bMs = b.createdAt?.toMillis?.() ?? 0;
-        return bMs - aMs;
-      });
-
-      cache.set(cacheKey, venues, ADMIN_CACHE_TTL_MINUTES, cacheVersion);
-    }
-
-    // Apply search filter in memory (not cached, since search terms vary widely)
-    let filtered = venues;
-    if (params.search) {
-      const term = params.search.toLowerCase();
-      filtered = venues.filter(v => v.name?.toLowerCase().includes(term));
-    }
-
-    const total = filtered.length;
-    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
-    return {
-      data: filtered.slice(skip, skip + limit),
-      pagination: { page, limit, total, totalPages },
-    };
+        return { id, tags: [], ...data } as Venue;
+      },
+      (v, term) => !!v.name?.toLowerCase().includes(term)
+    );
   }
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { fetchWithRetry } from '../controllers/placesController';
+import { fetchWithRetry } from './googlePlacesService';
 import { resolveLocation, ParsedLocation } from './placesService';
 import { isValidCalendarDate } from '../utils/calendarDate';
 import { normalizeSocialHandles } from '../utils/socialHandle';
@@ -67,6 +67,12 @@ const geminiExtractionSchema = z.object({
 });
 
 type GeminiExtraction = z.infer<typeof geminiExtractionSchema>;
+
+const PARSE_FAILED = {
+  success: false,
+  reason: 'parse_failed',
+  message: 'AI 無法解析這段文案，請手動填寫',
+} as const;
 
 type ParseCaptionReason = 'quota_exceeded' | 'gemini_unavailable' | 'parse_failed';
 
@@ -229,11 +235,7 @@ export class ImportService {
       rawText = text;
     } catch (error) {
       console.warn('Gemini API 回應格式不符預期:', error);
-      return {
-        success: false,
-        reason: 'parse_failed',
-        message: 'AI 無法解析這段文案，請手動填寫',
-      };
+      return PARSE_FAILED;
     }
 
     let extraction: GeminiExtraction;
@@ -245,11 +247,7 @@ export class ImportService {
           issues: result.error.issues,
           rawTextPreview: rawText.slice(0, 500),
         });
-        return {
-          success: false,
-          reason: 'parse_failed',
-          message: 'AI 無法解析這段文案，請手動填寫',
-        };
+        return PARSE_FAILED;
       }
       extraction = result.data;
     } catch (error) {
@@ -257,11 +255,7 @@ export class ImportService {
         error,
         rawTextPreview: rawText.slice(0, 500),
       });
-      return {
-        success: false,
-        reason: 'parse_failed',
-        message: 'AI 無法解析這段文案，請手動填寫',
-      };
+      return PARSE_FAILED;
     }
 
     const parsed = await buildParsedFields(extraction);
