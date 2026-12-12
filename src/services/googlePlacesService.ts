@@ -36,7 +36,7 @@ export async function fetchWithRetry(
   throw lastError ?? new Error('fetchWithRetry failed with no error captured');
 }
 
-const refererHeader = () => process.env.FRONTEND_URL || 'http://localhost:3000';
+export const refererHeader = () => process.env.FRONTEND_URL || 'http://localhost:3000';
 
 export function googleAutocomplete(apiKey: string, input: string): Promise<globalThis.Response> {
   return fetchWithRetry('https://places.googleapis.com/v1/places:autocomplete', {
@@ -57,11 +57,12 @@ export function googleAutocomplete(apiKey: string, input: string): Promise<globa
 export function googlePlaceDetails(
   apiKey: string,
   placeId: string,
-  fieldMask: string
+  fieldMask: string,
+  // Callers with untrusted ids must encode so a decoded "../" can't reach other Google paths
+  encodeId = true
 ): Promise<globalThis.Response> {
   return fetchWithRetry(
-    // Encode so a decoded "../" in placeId can't reach other Google paths
-    `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=zh-TW`,
+    `https://places.googleapis.com/v1/places/${encodeId ? encodeURIComponent(placeId) : placeId}?languageCode=zh-TW`,
     {
       method: 'GET',
       headers: {

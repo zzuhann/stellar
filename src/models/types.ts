@@ -473,7 +473,6 @@ export interface EventsResponse {
 export interface MapDataParams {
   status?: 'active' | 'upcoming' | 'all'; // 預設 'active'
   bounds?: string; // "lat1,lng1,lat2,lng2" 地圖邊界（可選）
-  zoom?: number; // 縮放等級
   search?: string; // 搜尋標題、藝人名稱、地址、描述
   artistId?: string; // 特定藝人ID
   region?: string; // 地區名稱（台北市、新北市等）

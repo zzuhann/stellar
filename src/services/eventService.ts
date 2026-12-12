@@ -1117,7 +1117,6 @@ export class EventService {
     return events.sort((a, b) => a.datetime.start.toMillis() - b.datetime.start.toMillis());
   }
 
-  /** 與前端「我的投稿」一致：rejected 置頂，其餘依建立時間新到舊 */
   /** 分頁取得當前用戶投稿活動（與 getFavorites 相同 page/limit 語意） */
   async getUserSubmittedEventsPaginated(
     userId: string,

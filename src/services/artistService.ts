@@ -234,7 +234,6 @@ export class ArtistService {
     );
 
     this.invalidateArtist(artistId, existingData?.slug);
-    // 注意：藝人資料改變不會影響統計結果，所以不需要清除統計快取
 
     return {
       id: artistId,
@@ -305,7 +304,6 @@ export class ArtistService {
     await withTimeoutAndRetry(() => batch.commit());
 
     this.invalidateArtistLists();
-    // 注意：藝人狀態改變不會影響統計結果，所以不需要清除統計快取
 
     for (const artist of allArtistsData) {
       cache.delete(`artist:${artist.id}`);
@@ -372,7 +370,6 @@ export class ArtistService {
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
     this.invalidateArtist(artistId, existingData?.slug);
-    // 注意：resubmit 不會影響已審核藝人的統計，所以不需要清除統計快取
 
     if (existingData?.createdByEmail) {
       sendArtistSubmissionNotification(existingData.createdByEmail, existingData.stageName).catch(

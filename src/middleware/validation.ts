@@ -60,7 +60,6 @@ const optionalReasonSchema = z.string().max(500, REASON_TOO_LONG_MESSAGE).trim()
 const addReasonRequiredIssue = (ctx: z.RefinementCtx, path: Array<string | number>) =>
   ctx.addIssue({ code: 'custom', message: REASON_REQUIRED_MESSAGE, path });
 
-// 匿名投稿者的選填通知信箱；空字串視為未填
 // A duplicate id would make the service apply conflicting statuses and send conflicting mails
 const refineBatchReviewUpdates =
   <K extends string>(idKey: K) =>
@@ -84,6 +83,7 @@ const refineBatchReviewUpdates =
     });
   };
 
+// 匿名投稿者的選填通知信箱；空字串視為未填
 const submitterEmailSchema = z.preprocess(
   val => (typeof val === 'string' ? val.trim() || undefined : val),
   z.string().email('信箱格式不正確').max(254, '信箱不能超過 254 個字').optional()

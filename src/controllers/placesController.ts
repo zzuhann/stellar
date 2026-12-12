@@ -3,6 +3,7 @@ import {
   fetchWithRetry,
   googleAutocomplete,
   googlePlaceDetails,
+  refererHeader,
 } from '../services/googlePlacesService';
 
 // Re-export so existing importers and tests keep their path
@@ -54,7 +55,7 @@ export class PlacesController {
       throw new AppError(400, 'VALIDATION_ERROR', 'Input is required', 'input');
     }
 
-    const referer = process.env.FRONTEND_URL || 'http://localhost:3000';
+    const referer = refererHeader();
     const response = await googleAutocomplete(this.apiKey, input);
 
     const data = await response.json();

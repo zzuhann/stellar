@@ -45,7 +45,8 @@ export async function resolveLocation(text: string): Promise<ParsedLocation | nu
     detailsRes = await googlePlaceDetails(
       apiKey,
       placeId,
-      'location,formattedAddress,displayName,addressComponents'
+      'location,formattedAddress,displayName,addressComponents',
+      false // placeId comes from Google's own autocomplete response
     );
   } catch (error) {
     console.warn('Places details 呼叫失敗:', error);

@@ -197,7 +197,6 @@ export class EventController {
     const params: MapDataParams = {
       status: req.query.status as 'active' | 'upcoming' | 'all',
       bounds: req.query.bounds as string,
-      zoom: req.query.zoom ? parseInt(req.query.zoom as string) : undefined,
       search: req.query.search as string,
       artistId: req.query.artistId as string,
       region: req.query.region as string,
