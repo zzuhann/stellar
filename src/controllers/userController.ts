@@ -6,30 +6,20 @@ import { ArtistService } from '../services/artistService';
 import { FavoriteFilterParams } from '../models/types';
 import { AppError } from '../utils/AppError';
 
-export class UserController {
-  private userService: UserService;
-  private eventService: EventService;
-  private artistService: ArtistService;
-
-  constructor() {
-    this.userService = new UserService();
-    this.eventService = new EventService();
-    this.artistService = new ArtistService();
-  }
-
-  // 取得用戶資料
-  getUserProfile = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-    const userId = req.user?.uid;
-    const user = await this.userService.getUserById(userId);
-
-    if (!user) {
-      throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
-    }
-
-    res.json(user);
+const parseMySubmissionsPaging = (req: AuthenticatedRequest) => {
+  const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
+  const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+  return {
+    page: Number.isFinite(page) ? page : 1,
+    limit: Number.isFinite(limit) ? limit : 20,
   };
+};
 
-  // 更新用戶資料
+export class UserController {
+  private userService = new UserService();
+  private eventService = new EventService();
+  private artistService = new ArtistService();
+
   updateUserProfile = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const { displayName } = req.body;
@@ -49,41 +39,22 @@ export class UserController {
 
   getMySubmittedEvents = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
-    if (!userId) {
-      throw new AppError(401, 'AUTH_REQUIRED', 'Authentication required');
-    }
 
-    const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
-    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
-
-    const result = await this.eventService.getUserSubmittedEventsPaginated(
-      userId,
-      Number.isFinite(page) ? page : 1,
-      Number.isFinite(limit) ? limit : 20
-    );
+    const { page, limit } = parseMySubmissionsPaging(req);
+    const result = await this.eventService.getUserSubmittedEventsPaginated(userId, page, limit);
     res.json(result);
   };
 
   getMySubmittedArtists = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
-    if (!userId) {
-      throw new AppError(401, 'AUTH_REQUIRED', 'Authentication required');
-    }
 
-    const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
-    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
-
-    const result = await this.artistService.getUserSubmittedArtistsPaginated(
-      userId,
-      Number.isFinite(page) ? page : 1,
-      Number.isFinite(limit) ? limit : 20
-    );
+    const { page, limit } = parseMySubmissionsPaging(req);
+    const result = await this.artistService.getUserSubmittedArtistsPaginated(userId, page, limit);
     res.json(result);
   };
 
   // ==================== 收藏相關 ====================
 
-  // 取得收藏列表
   getFavorites = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const filters: FavoriteFilterParams = {
@@ -99,7 +70,6 @@ export class UserController {
     res.json(result);
   };
 
-  // 新增收藏
   addFavorite = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const { eventId } = req.body;
@@ -117,7 +87,6 @@ export class UserController {
     res.status(201).json(favorite);
   };
 
-  // 取消收藏
   removeFavorite = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const eventId = req.params.eventId as string;
@@ -126,7 +95,6 @@ export class UserController {
     res.json({ message: 'Favorite removed successfully' });
   };
 
-  // 檢查是否已收藏
   checkFavorite = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const userId = req.user?.uid;
     const eventId = req.params.eventId as string;

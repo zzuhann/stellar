@@ -46,11 +46,11 @@ const VIEW_WINDOW_DAYS = 90;
 
 // Composite sort scoring constants — see specs/features/venues/design-backend.md
 // Phase 2.8「分數正規化」段落。
-export const ACTIVE_WEEKS_WINDOW = 26;
-export const VIEW_CAP_FLOOR = 30; // viewCap 下限，避免資料少時 P90 過小讓大家輕易拿滿分
-export const VIEW_CAP_PERCENTILE = 0.9;
-export const NEW_VENUE_PROTECTION_WEEKS = 8;
-export const NEW_VENUE_DECAY_WEEKS = 2; // 保護期最後兩週線性降到 0
+const ACTIVE_WEEKS_WINDOW = 26;
+const VIEW_CAP_FLOOR = 30; // viewCap 下限，避免資料少時 P90 過小讓大家輕易拿滿分
+const VIEW_CAP_PERCENTILE = 0.9;
+const NEW_VENUE_PROTECTION_WEEKS = 8;
+const NEW_VENUE_DECAY_WEEKS = 2; // 保護期最後兩週線性降到 0
 
 const WEIGHT_ACTIVE_WEEKS = 0.45;
 const WEIGHT_VIEWS = 0.3;
@@ -59,7 +59,7 @@ const WEIGHT_NEW_VENUE = 0.25;
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), max);
 
-export const computeActiveWeeksScore = (activeWeeks: number): number =>
+const computeActiveWeeksScore = (activeWeeks: number): number =>
   Math.min(activeWeeks, ACTIVE_WEEKS_WINDOW) / ACTIVE_WEEKS_WINDOW;
 
 // 用 P90 而非最大值，爆紅場地只拿滿分、不會拉高上限壓縮其他場地
@@ -73,7 +73,7 @@ export const computeViewCap = (recentViewsAll: number[]): number => {
 export const computeViewScore = (recentViews: number, viewCap: number): number =>
   Math.min(recentViews, viewCap) / viewCap;
 
-// 未滿 6 週（8-2）滿分 1；6-8 週線性降到 0；超過 8 週（含）為 0
+// Full score under 6 weeks old, linear decay to 0 by 8 weeks
 export const computeNewVenueScore = (weeksSinceCreated: number): number =>
   clamp((NEW_VENUE_PROTECTION_WEEKS - weeksSinceCreated) / NEW_VENUE_DECAY_WEEKS, 0, 1);
 
@@ -87,11 +87,7 @@ export const computeCompositeScore = (
   computeViewScore(recentViews, viewCap) * WEIGHT_VIEWS +
   computeNewVenueScore(weeksSinceCreated) * WEIGHT_NEW_VENUE;
 
-/**
- * For each venue, counts distinct ISO weeks (UTC) among its approved events whose
- * datetime.start falls within the last ACTIVE_WEEKS_WINDOW weeks. Events that are
- * missing (deleted doc), not approved, or outside the window are silently skipped.
- */
+/** Distinct ISO weeks (UTC) of each venue's approved events starting within ACTIVE_WEEKS_WINDOW; missing/unapproved/out-of-window events are skipped */
 export function computeActiveWeeks(
   refsByVenue: Map<string, DocumentReference[]>,
   eventDocs: DocumentSnapshot<DocumentData>[]
@@ -168,9 +164,7 @@ export class VenueService {
 
   private mapDocToVenue(doc: QueryDocumentSnapshot<DocumentData>): Venue {
     const d = doc.data();
-    // 任一邊缺值（null/undefined/字串/NaN）→ 兩邊都設為 0，與 isMissingVenueCoords
-    // 的「兩者同時為 0 視為缺座標」判定一致，避免單側缺值被誤判成有效座標。
-    // 見 src/utils/geo.ts 的 toValidVenueCoords。
+    // One side missing zeroes both, matching isMissingVenueCoords (see utils/geo.ts toValidVenueCoords)
     const { lat, lng } = toValidVenueCoords(d.lat, d.lng);
     return {
       id: doc.id,
@@ -252,12 +246,7 @@ export class VenueService {
     );
   }
 
-  /**
-   * Single range query over venueViewDaily for the last VIEW_WINDOW_DAYS days,
-   * aggregated in memory by venueId. Not per-venue — see design-backend.md
-   * 「瀏覽數滾動窗口計算」。Cold start (empty collection) resolves to an empty map,
-   * which callers treat as 0 views per venue — never falls back to viewCount.
-   */
+  // One range query over venueViewDaily aggregated by venueId; an empty collection means 0 views, never viewCount
   private async fetchRecentViewsByVenue(): Promise<Map<string, number>> {
     const cutoffDateStr = formatUtcDate(
       new Date(Date.now() - VIEW_WINDOW_DAYS * 24 * 60 * 60 * 1000)
@@ -272,6 +261,21 @@ export class VenueService {
       viewsByVenue.set(d.venueId, (viewsByVenue.get(d.venueId) ?? 0) + (d.count ?? 0));
     });
     return viewsByVenue;
+  }
+
+  private invalidateVenueDetail(id: string): void {
+    cache.delete(`venue:detail:${id}`);
+    cache.delete(`venue:admin:detail:${id}`);
+  }
+
+  private invalidateVenueList(): void {
+    cache.delete('venues:all');
+    cache.clearPattern('admin:venues:');
+  }
+
+  private invalidateVenue(id: string): void {
+    this.invalidateVenueList();
+    this.invalidateVenueDetail(id);
   }
 
   async createVenue(data: CreateVenueData): Promise<VenueDetail> {
@@ -320,43 +324,8 @@ export class VenueService {
         ? pickLegacyTransit(data.transitStops)
         : { nearestMrt: data.nearestMrt ?? '', mrtWalkMinutes: data.mrtWalkMinutes ?? null };
 
-    await withTimeoutAndRetry(() =>
-      docRef.set({
-        name: data.name,
-        address: data.address,
-        region: normalizeRegion(data.region),
-        lat: data.lat ?? 0,
-        lng: data.lng ?? 0,
-        placeId: data.placeId ?? '',
-        ...legacyTransit,
-        ...(data.transitStops !== undefined ? { transitStops: data.transitStops } : {}),
-        capacityRange: data.capacityRange,
-        description: data.description ?? '',
-        hostTags: data.hostTags ?? [],
-        preferredContact: data.preferredContact,
-        ...(data.contactUrl !== undefined ? { contactUrl: data.contactUrl } : {}),
-        bookingFormUrl: data.bookingFormUrl ?? null,
-        coverPhoto: data.coverPhoto,
-        otherPhotos: data.otherPhotos ?? [],
-        socialMedia: data.socialMedia,
-        tags: data.tags ?? [],
-        sourceLinks: data.sourceLinks ?? [],
-        equipmentNote: data.equipmentNote ?? '',
-        infoUpdatedOn: data.infoUpdatedOn ?? null,
-        calendarUrl: data.calendarUrl ?? null,
-        ...(submission ? { submission } : {}),
-        status: 'pending',
-        eventCount: 0,
-        eventRefs: [],
-        createdAt: now,
-        updatedAt: now,
-      })
-    );
-
-    cache.clearPattern('admin:venues:');
-
-    return {
-      id: docRef.id,
+    // Fields written to Firestore and echoed in the response alike
+    const shared = {
       name: data.name,
       address: data.address,
       region: normalizeRegion(data.region),
@@ -364,12 +333,10 @@ export class VenueService {
       lng: data.lng ?? 0,
       placeId: data.placeId ?? '',
       ...legacyTransit,
-      transitStops: data.transitStops ?? null,
       capacityRange: data.capacityRange,
       description: data.description ?? '',
       hostTags: data.hostTags ?? [],
       preferredContact: data.preferredContact,
-      contactUrl: data.contactUrl,
       bookingFormUrl: data.bookingFormUrl ?? null,
       coverPhoto: data.coverPhoto,
       otherPhotos: data.otherPhotos ?? [],
@@ -378,8 +345,31 @@ export class VenueService {
       sourceLinks: data.sourceLinks ?? [],
       equipmentNote: data.equipmentNote ?? '',
       infoUpdatedOn: data.infoUpdatedOn ?? null,
-      status: 'pending',
+      status: 'pending' as const,
       eventCount: 0,
+    };
+
+    await withTimeoutAndRetry(() =>
+      docRef.set({
+        ...shared,
+        ...(data.transitStops !== undefined ? { transitStops: data.transitStops } : {}),
+        ...(data.contactUrl !== undefined ? { contactUrl: data.contactUrl } : {}),
+        calendarUrl: data.calendarUrl ?? null,
+        ...(submission ? { submission } : {}),
+        eventRefs: [],
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+
+    cache.clearPattern('admin:venues:');
+
+    // calendarUrl, eventRefs, timestamps and submission are deliberately not echoed back
+    return {
+      id: docRef.id,
+      ...shared,
+      transitStops: data.transitStops ?? null,
+      contactUrl: data.contactUrl,
       events: [],
     };
   }
@@ -391,10 +381,18 @@ export class VenueService {
     return withTimeStatus({ ...detail, tags: filterVisibleTags(detail.tags, today) }, today);
   }
 
-  private async getCachedVenueDetail(id: string): Promise<CachedVenueDetail | null> {
+  private getCachedVenueDetail(id: string): Promise<CachedVenueDetail | null> {
+    return this.loadCachedVenueDetail(id, false);
+  }
+
+  // The admin variant also exposes inactive venues, calendarUrl and the submission record
+  private async loadCachedVenueDetail(
+    id: string,
+    admin: boolean
+  ): Promise<CachedVenueDetail | null> {
     this.checkFirebaseConfig();
 
-    const cacheKey = `venue:detail:${id}`;
+    const cacheKey = admin ? `venue:admin:detail:${id}` : `venue:detail:${id}`;
     const cacheVersion = cache.version();
     const cached = cache.get<CachedVenueDetail>(cacheKey);
     if (cached) return cached;
@@ -404,7 +402,7 @@ export class VenueService {
 
     const d = doc.data()!;
     // Only active venues are visible to the public
-    if (d.status !== 'active') return null;
+    if (!admin && d.status !== 'active') return null;
 
     const eventRefs = (d.eventRefs ?? []) as DocumentReference[];
 
@@ -457,12 +455,14 @@ export class VenueService {
       sourceLinks: d.sourceLinks ?? [],
       equipmentNote: d.equipmentNote ?? '',
       infoUpdatedOn: d.infoUpdatedOn ?? null,
+      ...(admin ? { calendarUrl: d.calendarUrl ?? null } : {}),
       preferredContact: d.preferredContact ?? undefined,
       contactUrl: d.contactUrl ?? undefined,
       bookingFormUrl: d.bookingFormUrl ?? null,
       transitStops: d.transitStops ?? null,
       socialMedia: d.socialMedia ?? undefined,
       updatedAt: d.updatedAt ?? undefined,
+      ...(admin && d.submission ? { submission: d.submission as VenueSubmissionRecord } : {}),
       events,
     };
 
@@ -477,10 +477,7 @@ export class VenueService {
       viewCount: FieldValue.increment(1),
     });
 
-    // 新增：寫入當日 bucket，供近 90 天滾動窗口聚合使用。set(..., { merge: true }) 搭配
-    // FieldValue.increment 是 atomic write：doc 不存在時建立並設為 1，存在時原子遞增，
-    // 不會有 read-then-write race condition。dedup 在 controller 層完成（見
-    // venueController.ts 的 venue_view_dedup cache key），這裡不重複處理。
+    // Daily bucket for the rolling window; merge + increment is atomic. Dedup happens in the controller.
     const dateStr = formatUtcDate(new Date());
     const bucketRef = db!.collection('venueViewDaily').doc(`${id}_${dateStr}`);
     await bucketRef.set(
@@ -550,10 +547,7 @@ export class VenueService {
 
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
-    cache.delete('venues:all');
-    cache.delete(`venue:detail:${id}`);
-    cache.delete(`venue:admin:detail:${id}`);
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenue(id);
 
     return true;
   }
@@ -564,83 +558,8 @@ export class VenueService {
     return detail && withTimeStatus(detail, getTaipeiDateString(new Date()));
   }
 
-  private async getCachedAdminVenueDetail(id: string): Promise<CachedAdminVenueDetail | null> {
-    this.checkFirebaseConfig();
-
-    const cacheKey = `venue:admin:detail:${id}`;
-    const cacheVersion = cache.version();
-    const cached = cache.get<CachedAdminVenueDetail>(cacheKey);
-    if (cached) return cached;
-
-    const doc = await withTimeoutAndRetry(() => this.collection!.doc(id).get());
-    if (!doc.exists) return null;
-
-    const d = doc.data()!;
-
-    const eventRefs = (d.eventRefs ?? []) as DocumentReference[];
-
-    let events: VenueEventCardBase[] = [];
-
-    if (eventRefs.length > 0) {
-      const eventDocs = await withTimeoutAndRetry(() => db!.getAll(...eventRefs));
-
-      events = filterOutCorruptedDatetime(
-        eventDocs
-          .filter(ev => ev.exists && ev.data()?.status === 'approved')
-          .map(ev => ({ ...ev.data(), id: ev.id }) as DocumentData & { id: string })
-      )
-        .map(e => {
-          const artists = (e.artists ?? []) as Array<{ name: string }>;
-          const start = e.datetime.start as Timestamp;
-          const end = e.datetime.end as Timestamp;
-          return {
-            id: e.id,
-            title: e.title ?? '',
-            artistName: artists.map(a => a.name).join(' x '),
-            startDate: start.toDate().toISOString(),
-            endDate: end.toDate().toISOString(),
-            coverImage: e.mainImage ?? '',
-            slug: (e.slug as string | null | undefined) ?? null,
-            ...(e.untilGone === true && { untilGone: true }),
-          };
-        })
-        .sort((a, b) => (b.startDate > a.startDate ? 1 : b.startDate < a.startDate ? -1 : 0));
-    }
-
-    const detail: CachedAdminVenueDetail = {
-      id: doc.id,
-      name: d.name ?? '',
-      address: d.address ?? '',
-      region: normalizeRegion(d.region ?? ''),
-      lat: d.lat ?? 0,
-      lng: d.lng ?? 0,
-      placeId: d.placeId ?? '',
-      nearestMrt: d.nearestMrt ?? '',
-      mrtWalkMinutes: d.mrtWalkMinutes ?? null,
-      capacityRange: d.capacityRange ?? null,
-      eventCount: d.eventCount ?? 0,
-      coverPhoto: d.coverPhoto ?? '',
-      otherPhotos: d.otherPhotos ?? [],
-      status: (d.status as VenueStatus) ?? 'pending',
-      description: d.description ?? '',
-      hostTags: d.hostTags ?? [],
-      tags: d.tags ?? [],
-      sourceLinks: d.sourceLinks ?? [],
-      equipmentNote: d.equipmentNote ?? '',
-      infoUpdatedOn: d.infoUpdatedOn ?? null,
-      calendarUrl: d.calendarUrl ?? null,
-      preferredContact: d.preferredContact ?? undefined,
-      contactUrl: d.contactUrl ?? undefined,
-      bookingFormUrl: d.bookingFormUrl ?? null,
-      transitStops: d.transitStops ?? null,
-      socialMedia: d.socialMedia ?? undefined,
-      updatedAt: d.updatedAt ?? undefined,
-      ...(d.submission ? { submission: d.submission as VenueSubmissionRecord } : {}),
-      events,
-    };
-
-    cache.set(cacheKey, detail, 1440, cacheVersion);
-    return detail;
+  private getCachedAdminVenueDetail(id: string): Promise<CachedAdminVenueDetail | null> {
+    return this.loadCachedVenueDetail(id, true) as Promise<CachedAdminVenueDetail | null>;
   }
 
   async permanentDeleteVenue(id: string): Promise<'not_found' | 'has_events' | 'deleted'> {
@@ -656,10 +575,7 @@ export class VenueService {
 
     await withTimeoutAndRetry(() => docRef.delete());
 
-    cache.delete('venues:all');
-    cache.delete(`venue:detail:${id}`);
-    cache.delete(`venue:admin:detail:${id}`);
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenue(id);
 
     return 'deleted';
   }
@@ -678,18 +594,12 @@ export class VenueService {
       })
     );
 
-    cache.delete('venues:all');
-    cache.delete(`venue:detail:${id}`);
-    cache.delete(`venue:admin:detail:${id}`);
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenue(id);
 
     return true;
   }
 
-  /**
-   * Called when a venue is approved. Backfills eventRefs on the venue
-   * and venueId on all approved coffeeEvents sharing the same place_id.
-   */
+  // On approval: backfill eventRefs on the venue and venueId on approved events with the same placeId
   private async onVenueApproved(venueId: string, placeId: string): Promise<void> {
     if (!hasFirebaseConfig || !db) return;
 
@@ -703,15 +613,10 @@ export class VenueService {
       await syncEventVenue(eventDoc.id);
     }
 
-    cache.delete('venues:all');
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenueList();
   }
 
-  /**
-   * Batch review: transitions pending venues to active or rejected.
-   * Only processes venues with status === 'pending'; others are skipped.
-   * Returns the number of venues actually processed.
-   */
+  // pending -> active/rejected only; other venues are skipped. Returns the processed count.
   async batchReview(updates: VenueBatchReviewItem[]): Promise<number> {
     this.checkFirebaseConfig();
 
@@ -732,26 +637,17 @@ export class VenueService {
         if (placeId) {
           await this.onVenueApproved(venueId, placeId);
         }
-        cache.delete(`venue:detail:${venueId}`);
-        cache.delete(`venue:admin:detail:${venueId}`);
-      } else {
-        cache.delete(`venue:detail:${venueId}`);
-        cache.delete(`venue:admin:detail:${venueId}`);
       }
+      this.invalidateVenueDetail(venueId);
 
       processed++;
     }
 
-    cache.delete('venues:all');
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenueList();
     return processed;
   }
 
-  /**
-   * Batch status toggle: switches active venues to inactive or vice versa.
-   * Only accepts 'active' or 'inactive'; other values are rejected upstream.
-   * Returns the number of venues actually updated.
-   */
+  // Toggles active <-> inactive (other values are rejected upstream). Returns the updated count.
   async batchStatus(updates: VenueBatchStatusItem[]): Promise<number> {
     this.checkFirebaseConfig();
 
@@ -767,13 +663,11 @@ export class VenueService {
         docRef.update({ status, updatedAt: FieldValue.serverTimestamp() })
       );
 
-      cache.delete(`venue:detail:${venueId}`);
-      cache.delete(`venue:admin:detail:${venueId}`);
+      this.invalidateVenueDetail(venueId);
       processed++;
     }
 
-    cache.delete('venues:all');
-    cache.clearPattern('admin:venues:');
+    this.invalidateVenueList();
     return processed;
   }
 
@@ -817,9 +711,7 @@ export class VenueService {
       return sampled.slice(0, sampleSize).map(v => toPublicVenue(v, today));
     }
 
-    // 未帶 sort 時預設套用綜合排序（Phase 2.8 新預設，取代舊有的「回退到 Firestore
-    // orderBy('eventCount') 基礎順序」行為）。明確帶 sort=eventCount 時維持現況：
-    // 不重新排序，沿用 fetchAll() 內 Firestore orderBy('eventCount','desc') 的既有順序。
+    // No sort means composite; sort=eventCount keeps fetchAll()'s Firestore order
     const effectiveSort = sort ?? 'composite';
 
     if (effectiveSort === 'composite') {
@@ -833,9 +725,7 @@ export class VenueService {
         return bMs - aMs;
       });
     } else if (sort === 'distance' && userCoords) {
-      // 距離只用來排序、不寫回 venue 物件、不進 response——response 形狀與其他排序模式
-      // 完全一致，用 id -> distance 的 Map 存排序期間的計算結果即可，不需要之後再從
-      // 回傳物件裡 strip 掉。缺座標場地距離為 undefined，排序時一律排在最後。
+      // Distance only orders results (kept in a Map, never on the venue); venues without coordinates sort last
       const distanceByVenueId = new Map<string, number | undefined>();
       venues.forEach(v => {
         distanceByVenueId.set(
@@ -860,9 +750,7 @@ export class VenueService {
       });
     }
 
-    // Fallback shape mirrors AdminService.resolvePagination, but limit is intentionally
-    // NOT capped here — the public /venues SSR page needs a large limit to fetch the
-    // full active set for its region-chip dropdown.
+    // Like AdminService.resolvePagination but limit is uncapped: the public SSR page needs the full active set
     const resolvedPage = Math.max(1, page ?? 1);
     const resolvedLimit = Math.max(1, limit ?? 20);
     const skip = (resolvedPage - 1) * resolvedLimit;

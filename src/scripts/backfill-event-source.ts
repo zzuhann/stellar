@@ -19,7 +19,7 @@
  *   - Only update({ source }), never updatedAt; one transaction per doc that re-reads and skips
  *     docs that gained a source meanwhile
  *   - Idempotent: a second dry-run should report 0 writes
- *   - Bypasses the API, so Cloud Run in-memory caches stay stale; call DELETE /cache/clear after
+ *   - Bypasses the API, so Cloud Run in-memory caches stay stale; redeploy Cloud Run after to clear each instance's cache
  */
 
 import dotenv from 'dotenv';

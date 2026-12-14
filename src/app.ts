@@ -6,7 +6,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
-import rateLimit from 'express-rate-limit';
+import { makeLimiter } from './middleware/makeLimiter';
 import fs from 'fs';
 import path from 'path';
 import YAML from 'yaml';
@@ -24,7 +24,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // API 文件（Swagger UI）：僅正確帳密可存取，獨立於下方全域的 helmet/CORS/rate limit
-// 改用 Basic Auth 作為唯一關卡（不受動態 IP 影響）；IP 白名單邏輯保留在 ipWhitelist.ts 但未套用在此路由
+// 以 Basic Auth 作為唯一關卡（不受動態 IP 影響）
 const openapiPath = path.join(process.cwd(), 'openapi.yaml');
 if (fs.existsSync(openapiPath)) {
   const openapiDocument = YAML.parse(fs.readFileSync(openapiPath, 'utf8'));
@@ -48,34 +48,16 @@ app.use(
 );
 
 // Rate Limiting - 放寬限制以避免正常使用受阻
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 分鐘
-  max: 1000, // 提高到 1000 次請求 (平均 67/分鐘)
-  message: { error: 'Too many requests, please try again later', code: 'RATE_LIMITED' },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+app.use(makeLimiter(1000, 'requests'));
 
-// Places API 的寬鬆限制（因為地址搜尋會頻繁呼叫）
-const placesLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 分鐘
-  max: 2000, // 提高到 2000 次請求
-  message: { error: 'Too many places requests, please try again later', code: 'RATE_LIMITED' },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+// Places autocomplete is called often; its own counter also keeps RateLimit-* headers at 2000 for /api/places
+app.use('/api/places', makeLimiter(2000, 'places requests'));
 
-app.use(limiter);
-app.use('/api/places', placesLimiter);
-
-// CORS 設定
 const allowedOrigins = [
-  // 本地開發
   'http://localhost:3000',
   'http://localhost:3001',
   'http://127.0.0.1:3000',
   'http://127.0.0.1:3001',
-  // 生產環境 - 從環境變數讀取
   ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
   ...(process.env.ADDITIONAL_CORS_ORIGINS ? process.env.ADDITIONAL_CORS_ORIGINS.split(',') : []),
 ];
@@ -83,22 +65,18 @@ const allowedOrigins = [
 app.use(
   cors({
     origin: (origin, callback) => {
-      // 允許沒有 origin 的請求（例如同源請求）
       if (!origin) {
         return callback(null, true);
       }
 
-      // 檢查是否在允許的清單中
       if (allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
 
-      // 檢查是否符合 Vercel preview deployment pattern
       if (/^https:\/\/stellar-.*-zzuhanns-projects\.vercel\.app$/.test(origin)) {
         return callback(null, true);
       }
 
-      // 開發環境允許所有來源
       if (process.env.NODE_ENV === 'development') {
         return callback(null, true);
       }
@@ -119,30 +97,19 @@ app.use(
   })
 );
 
-// 日誌中介軟體
-// 座標類 query 參數（目前為 sort=distance 的 lat/lng）不應寫進 Cloud Run request log——
-// morgan combined format 的 :url token 預設輸出 req.originalUrl，含完整 query string，
-// 即使前端已把座標四捨五入到小數第 3 位，仍是可追蹤到大致位置的個資。覆寫全域 :url token
-// 而非只在 /venues route 另掛一份 morgan：座標參數以後可能出現在其他端點，全域遮蔽一次
-// 比每個路由各自小心來得穩妥，且只有一個 morgan('combined') 掛載點，不會重複記錄。
-// redactCoordsFromUrl 本身抽到 src/utils/privacyRedaction.ts，與 Sentry
-// beforeSend/beforeSendTransaction（src/utils/sentryRedaction.ts）共用同一套判定。
+// Override morgan's :url so lat/lng query params never reach the request log (location PII).
 morgan.token('url', (req: express.Request) => redactCoordsFromUrl(req.originalUrl));
 app.use(morgan('combined'));
 
-// 解析中介軟體
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// 健康檢查路由
 app.get('/', (req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
 
-// API 路由
 app.use('/api', routes);
 
 Sentry.setupExpressErrorHandler(app);
 
-// 全域錯誤處理
 app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
   const appError = normalizeError(err);
   if (err instanceof AppError || appError.code !== 'INTERNAL_ERROR') {
@@ -155,7 +122,6 @@ app.use((err: Error, req: express.Request, res: express.Response, _next: express
     return;
   }
 
-  // 詳細的錯誤日誌記錄，幫助識別真正的問題
   console.error('=== Unhandled Error ===', {
     timestamp: new Date().toISOString(),
     method: req.method,
@@ -165,7 +131,6 @@ app.use((err: Error, req: express.Request, res: express.Response, _next: express
     errorName: err.name,
     errorMessage: err.message,
     errorStack: err.stack,
-    // 特別記錄可能導致假 CORS 錯誤的情況
     isPotentialTimeoutError: err.message.includes('timeout') || err.message.includes('ECONNRESET'),
     isFirestoreError: err.message.includes('Firestore') || err.message.includes('GRPC'),
     isR2Error: err.message.includes('S3') || err.message.includes('AWS'),
@@ -179,7 +144,6 @@ app.use((err: Error, req: express.Request, res: express.Response, _next: express
     res.header('Access-Control-Allow-Credentials', 'true');
   }
 
-  // 生產環境不洩露敏感資訊
   const isProduction = process.env.NODE_ENV === 'production';
 
   res.status(500).json({
@@ -190,7 +154,6 @@ app.use((err: Error, req: express.Request, res: express.Response, _next: express
   });
 });
 
-// 404 處理
 app.use('/{*splat}', (_req, res) => {
   res.status(404).json({ error: 'Route not found', code: 'ROUTE_NOT_FOUND' });
 });

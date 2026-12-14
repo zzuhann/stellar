@@ -1,7 +1,7 @@
 import multer from 'multer';
 import { Request, RequestHandler } from 'express';
 
-export class UnsupportedImageTypeError extends Error {}
+class UnsupportedImageTypeError extends Error {}
 
 const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
   const allowedMimeTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];

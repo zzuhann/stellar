@@ -328,53 +328,11 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
               example: { error: '只能重新送審已拒絕的活動', code: EVENT_RESUBMIT_INVALID_STATE }
 
-  /events/{id}/review:
-    patch:
-      tags: [events]
-      summary: 審核活動（僅 admin）
-      description: 審核為 rejected 時會寄通知信給投稿者。
-      security: [{ bearerAuth: [] }]
-      parameters:
-        - $ref: '#/components/parameters/idPath'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [status]
-              properties:
-                status: { type: string, enum: [approved, rejected] }
-                reason:
-                  type: string
-                  maxLength: 500
-                  description: >-
-                    status 為 rejected 時必填，trim 後不可為空，最長 500 字；
-                    其他狀態時不會使用，但仍不可超過 500 字
-      responses:
-        '200':
-          description: 審核完成
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/CoffeeEvent' }
-        '400':
-          description: status 不是合法值，或 status 為 rejected 但 reason 缺漏或空白
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ValidationError' }
-              example: { error: '拒絕原因為必填', code: VALIDATION_ERROR, field: reason }
-        '404':
-          description: 找不到活動
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-              example: { error: '活動不存在', code: EVENT_NOT_FOUND }
-
   /events/{id}/reject:
     put:
       tags: [events]
       summary: 拒絕活動（僅 admin）
-      description: 等同 review 的 status=rejected；會寄拒絕通知信給投稿者。
+      description: 會寄拒絕通知信給投稿者。
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/idPath'

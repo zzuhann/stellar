@@ -1,5 +1,10 @@
 import { Request, Response } from 'express';
-import { fetchWithRetry } from '../services/googlePlacesService';
+import {
+  fetchWithRetry,
+  googleAutocomplete,
+  googlePlaceDetails,
+  refererHeader,
+} from '../services/googlePlacesService';
 
 // Re-export so existing importers and tests keep their path
 export { fetchWithRetry };
@@ -39,7 +44,6 @@ export class PlacesController {
     }
   }
 
-  // Google Places Autocomplete API 代理
   autocomplete = async (req: Request, res: Response): Promise<void> => {
     if (!this.apiKey) {
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Maps service unavailable');
@@ -51,25 +55,12 @@ export class PlacesController {
       throw new AppError(400, 'VALIDATION_ERROR', 'Input is required', 'input');
     }
 
-    const referer = process.env.FRONTEND_URL || 'http://localhost:3000';
-    const response = await fetchWithRetry('https://places.googleapis.com/v1/places:autocomplete', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': this.apiKey,
-        Referer: referer,
-      },
-      body: JSON.stringify({
-        input,
-        languageCode: 'zh-TW', // 繁體中文回應
-        includedRegionCodes: ['tw'], // 限制台灣地區（不限制地理範圍）
-      }),
-    });
+    const referer = refererHeader();
+    const response = await googleAutocomplete(this.apiKey, input);
 
     const data = await response.json();
 
     if (response.ok && data.suggestions) {
-      // 轉換 Google Places API 回應格式為前端期望的格式
       const predictions = data.suggestions
         .filter((suggestion: unknown) => (suggestion as GoogleSuggestion).placePrediction)
         .map((suggestion: unknown) => {
@@ -99,7 +90,6 @@ export class PlacesController {
     }
   };
 
-  // Google Places Details API 代理
   placeDetails = async (req: Request, res: Response): Promise<void> => {
     if (!this.apiKey) {
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Maps service unavailable');
@@ -111,19 +101,11 @@ export class PlacesController {
       throw new AppError(400, 'VALIDATION_ERROR', 'Place ID is required', 'placeId');
     }
 
-    const referer = process.env.FRONTEND_URL || 'http://localhost:3000';
-    const response = await fetchWithRetry(
-      // Public route: encode so a decoded "../" in placeId can't reach other Google paths
-      `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId as string)}?languageCode=zh-TW`,
-      {
-        method: 'GET',
-        headers: {
-          'X-Goog-Api-Key': this.apiKey,
-          // types is Essentials tier like location/formattedAddress; no extra cost
-          'X-Goog-FieldMask': 'location,formattedAddress,displayName,addressComponents,types',
-          Referer: referer,
-        },
-      }
+    // types is Essentials tier like location/formattedAddress; no extra cost
+    const response = await googlePlaceDetails(
+      this.apiKey,
+      placeId as string,
+      'location,formattedAddress,displayName,addressComponents,types'
     );
 
     if (response.ok) {
@@ -134,7 +116,6 @@ export class PlacesController {
         data.addressComponents?.find(c => c.types?.includes('administrative_area_level_1'))
           ?.longText || '';
 
-      // 轉換為前端期望的格式
       const result = {
         geometry: {
           location: {

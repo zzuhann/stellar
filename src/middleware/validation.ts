@@ -5,31 +5,13 @@ import { normalizeSocialHandles } from '../utils/socialHandle';
 import { isActiveTagSlug } from '../services/venueTags';
 import { getTaipeiDateString } from '../utils/taipeiDate';
 
-// 錯誤碼定義
-export const ERROR_CODES = {
-  VALIDATION_ERROR: 'VALIDATION_ERROR',
-} as const;
-
-// 通用驗證中間件
-export const validateRequest = (schema: {
-  body?: ZodSchema;
-  query?: ZodSchema;
-  params?: ZodSchema;
-}) => {
+export const validateRequest = (schema: { body?: ZodSchema; query?: ZodSchema }) => {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
-      // 依序驗證，遇到錯誤立即停止
-      if (schema.params) {
-        const parsedParams = schema.params.parse(req.params);
-        Object.assign(req.params, parsedParams);
-      }
-
       if (schema.query) {
         const parsedQuery = schema.query.parse(req.query);
         Object.assign(req.query, parsedQuery);
-        // 保留一份型別完整（已 transform/coerce）的解析結果，
-        // 讓 controller 可以直接消費 req.validatedQuery，
-        // 不用再對 req.query（Express 的 ParsedQs 型別）逐欄位 `as` 轉型。
+        // Typed (transformed/coerced) result for controllers, instead of casting req.query field by field
         req.validatedQuery = parsedQuery;
       }
 
@@ -40,12 +22,11 @@ export const validateRequest = (schema: {
       next();
     } catch (error) {
       if (error instanceof ZodError) {
-        // 只取第一個錯誤
         const firstError = error.issues[0];
 
         return res.status(400).json({
           error: firstError.message,
-          code: ERROR_CODES.VALIDATION_ERROR,
+          code: 'VALIDATION_ERROR',
           field: firstError.path.join('.'),
         });
       }
@@ -58,9 +39,7 @@ export const validateRequest = (schema: {
   };
 };
 
-// Firestore 文件 id：this.collection.doc() 產生的自動 id 固定是 20 碼英數字，
-// 這裡放寬到含 -_ 保留彈性，但排除 / 等會被誤判為 Firestore path 分隔符的字元，
-// 避免帶 "/" 的畸形 id 一路穿過 schema 驗證，直到 Firestore 查詢時才炸成未預期的 500
+// Auto ids are 20 alphanumerics; allow -_ but reject "/" so a malformed id can't reach Firestore as a path and 500
 const firestoreDocIdSchema = (label: string) =>
   z
     .string()
@@ -81,13 +60,35 @@ const optionalReasonSchema = z.string().max(500, REASON_TOO_LONG_MESSAGE).trim()
 const addReasonRequiredIssue = (ctx: z.RefinementCtx, path: Array<string | number>) =>
   ctx.addIssue({ code: 'custom', message: REASON_REQUIRED_MESSAGE, path });
 
+// A duplicate id would make the service apply conflicting statuses and send conflicting mails
+const refineBatchReviewUpdates =
+  <K extends string>(idKey: K) =>
+  (
+    data: { updates: Array<Record<K, string> & { status: string; reason?: string }> },
+    ctx: z.RefinementCtx
+  ) => {
+    const seen = new Set<string>();
+    data.updates.forEach((update, index) => {
+      if (seen.has(update[idKey])) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `updates 中 ${idKey} 重複：${update[idKey]}`,
+          path: ['updates', index, idKey],
+        });
+      }
+      seen.add(update[idKey]);
+      if (update.status === 'rejected' && !update.reason) {
+        addReasonRequiredIssue(ctx, ['updates', index, 'reason']);
+      }
+    });
+  };
+
 // 匿名投稿者的選填通知信箱；空字串視為未填
 const submitterEmailSchema = z.preprocess(
   val => (typeof val === 'string' ? val.trim() || undefined : val),
   z.string().email('信箱格式不正確').max(254, '信箱不能超過 254 個字').optional()
 );
 
-// Artist 相關的 schema
 export const artistSchemas = {
   // Repeated ?search= arrives as an array and crashed the service's toLowerCase()
   listQuery: z.object({
@@ -169,26 +170,8 @@ export const artistSchemas = {
         .min(1, 'updates 不能為空')
         .max(50, '一次最多更新 50 筆'),
     })
-    // 同一批 updates 裡不能有重複的 artistId，否則 service 會依序套用矛盾的狀態、寄出矛盾通知
-    .superRefine((data, ctx) => {
-      const seen = new Set<string>();
-      data.updates.forEach((update, index) => {
-        if (seen.has(update.artistId)) {
-          ctx.addIssue({
-            code: 'custom',
-            message: `updates 中 artistId 重複：${update.artistId}`,
-            path: ['updates', index, 'artistId'],
-          });
-        }
-        seen.add(update.artistId);
-        if (update.status === 'rejected' && !update.reason) {
-          addReasonRequiredIssue(ctx, ['updates', index, 'reason']);
-        }
-      });
-    }),
+    .superRefine(refineBatchReviewUpdates('artistId')),
 };
-
-// Venue 相關的 schema
 
 const venueRegionEnum = z.preprocess(
   val => (typeof val === 'string' ? val.replace(/臺/g, '台') : val),
@@ -502,9 +485,7 @@ const venuePageQuerySchema = z.preprocess(value => {
 // 兩種型態都要能吃到既有的 venueRegionEnum（含「臺」→「台」正規化與合法地區檢查）
 const venueRegionQuerySchema = z.union([venueRegionEnum, z.array(venueRegionEnum)]).optional();
 
-// GET /venues 的 lat/lng（sort=distance 時使用）：不能直接用 z.coerce.number() 包，
-// 因為 Number('') / Number('   ') 會得到 0 而不是 NaN，會讓空字串座標被誤判為合法的
-// 「緯度/經度 0 度」。先用 z.string().trim().min(1) 擋掉空字串/純空白字串，再轉數字並做範圍檢查。
+// Number('') is 0, which would pass as a valid 0-degree coordinate; reject blank strings before converting
 const venueLatQuerySchema = z
   .string()
   .trim()
@@ -520,6 +501,37 @@ const venueLngQuerySchema = z
   .transform(Number)
   .pipe(z.number().min(-180).max(180))
   .optional();
+
+// Fields shared verbatim by the submission/create and update schemas
+const venueNearestMrtSchema = z
+  .string({ error: '最近捷運站格式不正確' })
+  .max(100, '最近捷運站不能超過 100 個字')
+  .trim()
+  .optional();
+const venueMrtWalkMinutesSchema = z
+  .number({ error: '步行分鐘數必須是數字' })
+  .int('步行分鐘數必須是 0 以上的整數')
+  .min(0, '步行分鐘數必須是 0 以上的整數')
+  .nullable()
+  .optional();
+const venueDescriptionSchema = z
+  .string({ error: '場地介紹格式不正確' })
+  .max(3000, '場地介紹不能超過 3000 個字')
+  .trim()
+  .optional();
+const venueHostTagSchema = z
+  .string({ error: '場地標籤格式不正確' })
+  .min(1, '場地標籤不能為空')
+  .max(50, '每個場地標籤不能超過 50 個字');
+const venuePhotoUrlSchema = z.string({ error: '照片網址格式不正確' }).url('照片網址格式不正確');
+const venueSocialMediaSchema = z
+  .object(
+    { threads: venueHandleSchema, instagram: venueHandleSchema, line: venueSocialHandle },
+    { error: '請填寫社群帳號' }
+  )
+  .refine(data => Boolean(data.instagram?.trim() || data.threads?.trim()), {
+    message: '至少需要填寫 Instagram 或 Threads',
+  });
 
 // Anonymous submissions must not write curated fields; z.object strips unknown keys
 const venueCreateSubmissionSchema = z.object({
@@ -541,31 +553,12 @@ const venueCreateSubmissionSchema = z.object({
     .max(500, 'Google 地點 ID 不能超過 500 個字')
     .trim()
     .optional(),
-  nearestMrt: z
-    .string({ error: '最近捷運站格式不正確' })
-    .max(100, '最近捷運站不能超過 100 個字')
-    .trim()
-    .optional(),
-  mrtWalkMinutes: z
-    .number({ error: '步行分鐘數必須是數字' })
-    .int('步行分鐘數必須是 0 以上的整數')
-    .min(0, '步行分鐘數必須是 0 以上的整數')
-    .nullable()
-    .optional(),
+  nearestMrt: venueNearestMrtSchema,
+  mrtWalkMinutes: venueMrtWalkMinutesSchema,
   capacityRange: venueCapacityRangeEnum,
-  description: z
-    .string({ error: '場地介紹格式不正確' })
-    .max(3000, '場地介紹不能超過 3000 個字')
-    .trim()
-    .optional(),
+  description: venueDescriptionSchema,
   hostTags: z
-    .array(
-      z
-        .string({ error: '場地標籤格式不正確' })
-        .min(1, '場地標籤不能為空')
-        .max(50, '每個場地標籤不能超過 50 個字'),
-      { error: '場地標籤格式不正確' }
-    )
+    .array(venueHostTagSchema, { error: '場地標籤格式不正確' })
     .max(5, '最多只能新增 5 個場地標籤')
     .optional(),
   preferredContact: venuePreferredContactEnum,
@@ -578,19 +571,10 @@ const venueCreateSubmissionSchema = z.object({
     .transform(v => v ?? undefined),
   coverPhoto: z.string({ error: '請上傳封面照片' }).url('封面照片網址格式不正確'),
   otherPhotos: z
-    .array(z.string({ error: '照片網址格式不正確' }).url('照片網址格式不正確'), {
-      error: '照片格式不正確',
-    })
+    .array(venuePhotoUrlSchema, { error: '照片格式不正確' })
     .max(9, '最多只能上傳 9 張其他照片')
     .optional(),
-  socialMedia: z
-    .object(
-      { threads: venueHandleSchema, instagram: venueHandleSchema, line: venueSocialHandle },
-      { error: '請填寫社群帳號' }
-    )
-    .refine(data => Boolean(data.instagram?.trim() || data.threads?.trim()), {
-      message: '至少需要填寫 Instagram 或 Threads',
-    }),
+  socialMedia: venueSocialMediaSchema,
   venueConditions: venueConditionsSchema.optional(),
 });
 
@@ -695,32 +679,11 @@ export const venueSchemas = {
       .trim()
       .optional(),
     region: venueRegionEnum.optional(),
-    nearestMrt: z
-      .string({ error: '最近捷運站格式不正確' })
-      .max(100, '最近捷運站不能超過 100 個字')
-      .trim()
-      .optional(),
-    mrtWalkMinutes: z
-      .number({ error: '步行分鐘數必須是數字' })
-      .int('步行分鐘數必須是 0 以上的整數')
-      .min(0, '步行分鐘數必須是 0 以上的整數')
-      .nullable()
-      .optional(),
+    nearestMrt: venueNearestMrtSchema,
+    mrtWalkMinutes: venueMrtWalkMinutesSchema,
     capacityRange: venueCapacityRangeEnum.nullable().optional(),
-    description: z
-      .string({ error: '場地介紹格式不正確' })
-      .max(3000, '場地介紹不能超過 3000 個字')
-      .trim()
-      .optional(),
-    hostTags: z
-      .array(
-        z
-          .string({ error: '場地標籤格式不正確' })
-          .min(1, '場地標籤不能為空')
-          .max(50, '每個場地標籤不能超過 50 個字'),
-        { error: '場地標籤格式不正確' }
-      )
-      .optional(),
+    description: venueDescriptionSchema,
+    hostTags: z.array(venueHostTagSchema, { error: '場地標籤格式不正確' }).optional(),
     preferredContact: venuePreferredContactEnum.optional(),
     contactUrl: venueContactUrlSchema.optional(),
     bookingFormUrl: venueBookingFormUrlSchema,
@@ -730,28 +693,20 @@ export const venueSchemas = {
       .optional()
       .transform(v => (v === null ? [] : v)),
     coverPhoto: z.string({ error: '請上傳封面照片' }).url('封面照片網址格式不正確').optional(),
-    otherPhotos: z
-      .array(z.string({ error: '照片網址格式不正確' }).url('照片網址格式不正確'), {
-        error: '照片格式不正確',
-      })
-      .optional(),
+    otherPhotos: z.array(venuePhotoUrlSchema, { error: '照片格式不正確' }).optional(),
     status: z.enum(['active', 'inactive'], { error: '請選擇有效的場地狀態' }).optional(),
-    socialMedia: z
-      .object(
-        { threads: venueHandleSchema, instagram: venueHandleSchema, line: venueSocialHandle },
-        { error: '請填寫社群帳號' }
-      )
-      .refine(data => Boolean(data.instagram?.trim() || data.threads?.trim()), {
-        message: '至少需要填寫 Instagram 或 Threads',
-      })
-      .optional(),
+    socialMedia: venueSocialMediaSchema.optional(),
     ...venueTagFieldSchemas,
     // true = admin confirmed the store suggestions in this save (design-backend §7.4)
     confirmSuggestions: z.boolean({ error: '確認標籤格式不正確' }).optional(),
   }),
 };
 
-// Event 相關的 schema
+const firestoreTimestampSchema = z.object({
+  _seconds: z.number(),
+  _nanoseconds: z.number(),
+});
+
 const reservationUrlSchema = z
   .string()
   .trim()
@@ -764,12 +719,7 @@ const reservationSchema = z
   .object({
     // 空字串正規化為 undefined，避免 .url() 把「清除」誤判成無效網址擋下 400
     url: z.preprocess(val => (val === '' ? undefined : val), reservationUrlSchema.optional()),
-    startAt: z
-      .object({
-        _seconds: z.number(),
-        _nanoseconds: z.number(),
-      })
-      .optional(),
+    startAt: firestoreTimestampSchema.optional(),
   })
   .refine(data => !data.startAt || data.url, {
     message: '請填寫預約網址，或清空預約日期／時間',
@@ -810,14 +760,8 @@ export const eventSchemas = {
       placeId: z.string().optional(),
     }),
     datetime: z.object({
-      start: z.object({
-        _seconds: z.number(),
-        _nanoseconds: z.number(),
-      }),
-      end: z.object({
-        _seconds: z.number(),
-        _nanoseconds: z.number(),
-      }),
+      start: firestoreTimestampSchema,
+      end: firestoreTimestampSchema,
     }),
     artistIds: z
       .array(z.string().min(1, '藝人ID不能為空'))
@@ -866,14 +810,8 @@ export const eventSchemas = {
       .optional(),
     datetime: z
       .object({
-        start: z.object({
-          _seconds: z.number(),
-          _nanoseconds: z.number(),
-        }),
-        end: z.object({
-          _seconds: z.number(),
-          _nanoseconds: z.number(),
-        }),
+        start: firestoreTimestampSchema,
+        end: firestoreTimestampSchema,
       })
       .optional(),
     artistIds: z
@@ -901,15 +839,6 @@ export const eventSchemas = {
     untilGone: z.boolean().optional(),
   }),
 
-  review: z
-    .object({
-      status: z.enum(['approved', 'rejected']),
-      reason: optionalReasonSchema,
-    })
-    .superRefine((data, ctx) => {
-      if (data.status === 'rejected' && !data.reason) addReasonRequiredIssue(ctx, ['reason']);
-    }),
-
   // A body-less request must still get the Chinese "required" error on `reason`
   reject: z.preprocess(body => body ?? {}, z.object({ reason: requiredReasonSchema })),
 
@@ -926,26 +855,9 @@ export const eventSchemas = {
         .min(1, 'updates 不能為空')
         .max(50, '一次最多更新 50 筆'),
     })
-    // 同一批 updates 裡不能有重複的 eventId，否則 service 會依序套用矛盾的狀態、寄出矛盾通知
-    .superRefine((data, ctx) => {
-      const seen = new Set<string>();
-      data.updates.forEach((update, index) => {
-        if (seen.has(update.eventId)) {
-          ctx.addIssue({
-            code: 'custom',
-            message: `updates 中 eventId 重複：${update.eventId}`,
-            path: ['updates', index, 'eventId'],
-          });
-        }
-        seen.add(update.eventId);
-        if (update.status === 'rejected' && !update.reason) {
-          addReasonRequiredIssue(ctx, ['updates', index, 'reason']);
-        }
-      });
-    }),
+    .superRefine(refineBatchReviewUpdates('eventId')),
 };
 
-// Import（貼文半自動匯入）相關的 schema
 export const importSchemas = {
   parseCaption: z.object({
     caption: z.string().min(1, '請輸入貼文文案').max(5000, '文案內容過長'),
@@ -955,7 +867,6 @@ export const importSchemas = {
   }),
 };
 
-// Admin 相關的 schema
 export const adminSchemas = {
   listQuery: z.object({
     search: z.string().optional(),

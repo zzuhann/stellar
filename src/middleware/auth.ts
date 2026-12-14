@@ -25,7 +25,6 @@ export const authenticateToken = async (
 
     const decodedToken = await auth.verifyIdToken(token);
 
-    // 從 Firestore 取得用戶角色
     const userDoc = await db.collection('users').doc(decodedToken.uid).get();
     const userData = userDoc.data();
 
@@ -72,7 +71,6 @@ export const optionalAuthenticate = async (
 
     const decodedToken = await auth.verifyIdToken(token);
 
-    // 從 Firestore 取得用戶資料
     const userDoc = await db.collection('users').doc(decodedToken.uid).get();
     const userData = userDoc.data();
 

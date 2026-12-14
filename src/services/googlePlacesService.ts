@@ -1,11 +1,6 @@
 import { AppError } from '../utils/AppError';
 
-/**
- * 幫 Google Places API 的 fetch 呼叫加上 timeout 與重試。
- * 只重試網路層失敗（fetch 直接 throw，例如連線被 abort、DNS 失敗）；
- * Google API 回傳的 4xx/5xx 業務錯誤會正常回傳 Response（ok: false），不會走進 catch，
- * 因此不會被無意義地重試。
- */
+/** Adds timeout and retry; only network-level failures retry, Google 4xx/5xx come back as a normal Response */
 export async function fetchWithRetry(
   url: string,
   init: RequestInit,
@@ -41,6 +36,44 @@ export async function fetchWithRetry(
   throw lastError ?? new Error('fetchWithRetry failed with no error captured');
 }
 
+export const refererHeader = () => process.env.FRONTEND_URL || 'http://localhost:3000';
+
+export function googleAutocomplete(apiKey: string, input: string): Promise<globalThis.Response> {
+  return fetchWithRetry('https://places.googleapis.com/v1/places:autocomplete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': apiKey,
+      Referer: refererHeader(),
+    },
+    body: JSON.stringify({
+      input,
+      languageCode: 'zh-TW', // 繁體中文回應
+      includedRegionCodes: ['tw'], // 限制台灣地區（不限制地理範圍）
+    }),
+  });
+}
+
+export function googlePlaceDetails(
+  apiKey: string,
+  placeId: string,
+  fieldMask: string,
+  // Callers with untrusted ids must encode so a decoded "../" can't reach other Google paths
+  encodeId = true
+): Promise<globalThis.Response> {
+  return fetchWithRetry(
+    `https://places.googleapis.com/v1/places/${encodeId ? encodeURIComponent(placeId) : placeId}?languageCode=zh-TW`,
+    {
+      method: 'GET',
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': fieldMask,
+        Referer: refererHeader(),
+      },
+    }
+  );
+}
+
 export interface GooglePlaceInfo {
   placeId: string;
   lat: number;
@@ -67,16 +100,10 @@ export async function fetchPlaceInfo(placeId: string): Promise<GooglePlaceInfo> 
 
   let data: GooglePlaceInfoResponse;
   try {
-    const response = await fetchWithRetry(
-      `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=zh-TW`,
-      {
-        method: 'GET',
-        headers: {
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask': 'id,location,formattedAddress,displayName,types',
-          Referer: process.env.FRONTEND_URL || 'http://localhost:3000',
-        },
-      }
+    const response = await googlePlaceDetails(
+      apiKey,
+      placeId,
+      'id,location,formattedAddress,displayName,types'
     );
     if (!response.ok) throw lookupFailed();
     data = (await response.json()) as GooglePlaceInfoResponse;

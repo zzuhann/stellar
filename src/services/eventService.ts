@@ -31,7 +31,33 @@ import {
   sendEventSubmissionNotification,
   sendEventRejectionEmails,
 } from './emailService';
+import { paginateMySubmissions } from '../utils/paginateMySubmissions';
 import { AppError } from '../utils/AppError';
+
+type SearchableEvent = Pick<CoffeeEvent, 'title' | 'artists' | 'description' | 'location'>;
+
+function filterBySearchAndRegion<E extends SearchableEvent>(
+  events: E[],
+  search?: string,
+  region?: string
+): E[] {
+  let result = events;
+  if (search) {
+    const searchTerm = search.toLowerCase();
+    result = result.filter(
+      event =>
+        event.title.toLowerCase().includes(searchTerm) ||
+        event.artists.some(artist => artist.name.toLowerCase().includes(searchTerm)) ||
+        (event.description && event.description.toLowerCase().includes(searchTerm)) ||
+        event.location.address.toLowerCase().includes(searchTerm)
+    );
+  }
+  if (region) {
+    const regionTerm = region.toLowerCase();
+    result = result.filter(event => event.location.address.toLowerCase().includes(regionTerm));
+  }
+  return result;
+}
 
 export class EventService {
   private collection = hasFirebaseConfig && db ? db.collection('coffeeEvents') : null;
@@ -74,41 +100,43 @@ export class EventService {
   private parseDateTime(
     dateValue: Date | string | { _seconds: number; _nanoseconds: number }
   ): Timestamp {
-    // 如果是 Firebase Timestamp 格式（包含 _seconds）
     if (dateValue && typeof dateValue === 'object' && '_seconds' in dateValue) {
       return Timestamp.fromMillis(
         dateValue._seconds * 1000 + Math.floor(dateValue._nanoseconds / 1000000)
       );
     }
-    // 如果是 Date 物件或字串
     if (dateValue instanceof Date) {
       return Timestamp.fromDate(dateValue);
     }
-    // 如果是字串
     if (typeof dateValue === 'string') {
       return Timestamp.fromDate(new Date(dateValue));
     }
-    // 如果是 number
     if (typeof dateValue === 'number') {
       return Timestamp.fromMillis(dateValue);
     }
     throw new AppError(400, 'VALIDATION_ERROR', 'Invalid date value', 'datetime');
   }
 
-  // 根據 zoom 級別計算緯度範圍（度數）
-  private getLatitudeDeltaFromZoom(zoom: number): number {
-    // 基於 Web Mercator 投影的近似計算
-    // zoom 0: ~180 度, zoom 10: ~0.35 度, zoom 15: ~0.01 度
-    return 360 / Math.pow(2, zoom + 1);
+  private invalidateEventLists(): void {
+    cache.clearPattern('events:');
+    cache.clearPattern('map-data:');
+    cache.clearPattern('admin:events:');
   }
 
-  // 根據 zoom 級別和緯度計算經度範圍（度數）
-  private getLongitudeDeltaFromZoom(zoom: number, latitude: number): number {
-    const latitudeDelta = this.getLatitudeDeltaFromZoom(zoom);
-    // 在不同緯度，經度的度數代表的實際距離不同
-    // 使用 cos(latitude) 進行修正
-    const latRad = (latitude * Math.PI) / 180;
-    return latitudeDelta / Math.cos(latRad);
+  private invalidateEventKeys(eventId: string, slug?: string): void {
+    cache.delete(`event:${eventId}`);
+    if (slug) cache.delete(`event:${slug}`);
+  }
+
+  private invalidateEvent(eventId: string, slug?: string): void {
+    this.invalidateEventLists();
+    this.invalidateEventKeys(eventId, slug);
+  }
+
+  // activeEventIds changes shift the artist base list and the top-artists ranking
+  private invalidateArtistAggregates(): void {
+    cache.delete('artists:approved');
+    cache.clearPattern('artists:top:');
   }
 
   async getPendingEvents(): Promise<CoffeeEvent[]> {
@@ -123,21 +151,18 @@ export class EventService {
     );
   }
 
-  // 新增：進階篩選和分頁功能
   async getEventsWithFilters(
     filters: EventFilterParams,
     userId?: string
   ): Promise<EventsResponse | EventsResponseWithFavorite> {
     this.checkFirebaseConfig();
 
-    // 設定預設值
     const page = filters.page || 1;
     const limit = Math.min(filters.limit || 50, 100); // 最大限制100筆
     const skip = (page - 1) * limit;
 
     let events: CoffeeEvent[];
 
-    // 如果有創建者篩選，需要單獨查詢（無法使用共用快取）
     if (filters.createdBy) {
       const query = this.collection.where('createdBy', '==', filters.createdBy);
       const snapshot = await withTimeoutAndRetry(() => query.get());
@@ -151,7 +176,6 @@ export class EventService {
         )
       );
 
-      // 審核狀態篩選
       if (filters.status) {
         events = events.filter(event => event.status === filters.status);
       }
@@ -159,7 +183,6 @@ export class EventService {
       // 使用分層快取的基礎資料（所有請求共用，防止雪崩）
       events = await this.getApprovedActiveEventsBase();
     } else {
-      // 其他狀態 (pending, rejected)
       const snapshot = await withTimeoutAndRetry(() =>
         this.collection.where('status', '==', filters.status).get()
       );
@@ -174,48 +197,27 @@ export class EventService {
       );
     }
 
-    // 搜尋篩選
-    if (filters.search) {
-      const searchTerm = filters.search.toLowerCase();
-      events = events.filter(
-        event =>
-          event.title.toLowerCase().includes(searchTerm) ||
-          event.artists.some(artist => artist.name.toLowerCase().includes(searchTerm)) ||
-          (event.description && event.description.toLowerCase().includes(searchTerm)) ||
-          event.location.address.toLowerCase().includes(searchTerm)
-      );
-    }
+    events = filterBySearchAndRegion(events, filters.search, filters.region);
 
-    // 地區篩選
-    if (filters.region) {
-      const regionTerm = filters.region.toLowerCase();
-      events = events.filter(event => event.location.address.toLowerCase().includes(regionTerm));
-    }
-
-    // 藝人篩選（在記憶體中進行）
     if (filters.artistId) {
       events = events.filter(event => event.artists.some(artist => artist.id === filters.artistId));
     }
 
-    // 時間範圍篩選 - 檢查活動時間區間與查詢區間是否有重疊
     if (filters.startTimeFrom || filters.startTimeTo) {
       events = events.filter(event => {
         const eventStartTime = event.datetime.start.toMillis();
         const eventEndTime = event.datetime.end.toMillis();
 
-        // 如果只有開始時間，檢查活動是否在開始時間之後開始或正在進行
         if (filters.startTimeFrom && !filters.startTimeTo) {
           const fromTime = new Date(filters.startTimeFrom).getTime();
           return eventEndTime >= fromTime; // 活動結束時間 >= 查詢開始時間
         }
 
-        // 如果只有結束時間，檢查活動是否在結束時間之前結束或正在進行
         if (filters.startTimeTo && !filters.startTimeFrom) {
           const toTime = new Date(filters.startTimeTo).getTime();
           return eventStartTime <= toTime; // 活動開始時間 <= 查詢結束時間
         }
 
-        // 如果有完整的時間區間，檢查兩個區間是否重疊
         if (filters.startTimeFrom && filters.startTimeTo) {
           const fromTime = new Date(filters.startTimeFrom).getTime();
           const toTime = new Date(filters.startTimeTo).getTime();
@@ -233,7 +235,6 @@ export class EventService {
     const filteredTotal = events.length;
     const filteredTotalPages = Math.ceil(filteredTotal / limit);
 
-    // 排序處理
     const sortedEvents = this.sortEvents(events, filters.sortBy, filters.sortOrder);
 
     // 分頁處理；datetime 序列化為 ISO 字串，統一 GET /events 與 /events/map-data 的回應格式
@@ -241,36 +242,21 @@ export class EventService {
       toPublicEvents(sortedEvents.slice(skip, skip + limit))
     );
 
-    // 如果需要檢查收藏狀態
+    let eventsOut: Array<(typeof finalPaginatedEvents)[number] & { isFavorited?: boolean }> =
+      finalPaginatedEvents;
     if (userId) {
-      const eventIds = finalPaginatedEvents.map(e => e.id);
-      const favoritedEventIds = await this.userService.checkFavoritesBatch(userId, eventIds);
-
-      const eventsWithFavorite = finalPaginatedEvents.map(event => ({
+      const favoritedEventIds = await this.userService.checkFavoritesBatch(
+        userId,
+        finalPaginatedEvents.map(e => e.id)
+      );
+      eventsOut = finalPaginatedEvents.map(event => ({
         ...event,
         isFavorited: favoritedEventIds.has(event.id),
       }));
-
-      return {
-        events: eventsWithFavorite,
-        pagination: {
-          page,
-          limit,
-          total: filteredTotal,
-          totalPages: filteredTotalPages,
-        },
-        filters: {
-          search: filters.search,
-          artistId: filters.artistId,
-          status: filters.status,
-          region: filters.region,
-        },
-      };
     }
 
-    // 不需要額外快取，因為基礎資料已經使用 getWithLock 快取
     return {
-      events: finalPaginatedEvents,
+      events: eventsOut,
       pagination: {
         page,
         limit,
@@ -286,7 +272,6 @@ export class EventService {
     };
   }
 
-  // 新增：地圖資料 API
   async getMapData(params: MapDataParams, userId?: string): Promise<MapDataResponse> {
     this.checkFirebaseConfig();
 
@@ -298,7 +283,6 @@ export class EventService {
 
     const now = Date.now();
 
-    // 如果有指定 status 參數，額外篩選
     if (status !== 'all') {
       events = events.filter(event => {
         const startTime = event.datetime.start.toMillis();
@@ -315,34 +299,15 @@ export class EventService {
       });
     }
 
-    // 藝人篩選（在記憶體中進行）
     if (params.artistId) {
       events = events.filter(event => event.artists.some(artist => artist.id === params.artistId));
     }
 
-    // 搜尋篩選
-    if (params.search) {
-      const searchTerm = params.search.toLowerCase();
-      events = events.filter(
-        event =>
-          event.title.toLowerCase().includes(searchTerm) ||
-          event.artists.some(artist => artist.name.toLowerCase().includes(searchTerm)) ||
-          (event.description && event.description.toLowerCase().includes(searchTerm)) ||
-          event.location.address.toLowerCase().includes(searchTerm)
-      );
-    }
+    events = filterBySearchAndRegion(events, params.search, params.region);
 
-    // 地區篩選
-    if (params.region) {
-      const regionTerm = params.region.toLowerCase();
-      events = events.filter(event => event.location.address.toLowerCase().includes(regionTerm));
-    }
-
-    // 地圖視窗篩選
     let viewBounds: { minLat: number; maxLat: number; minLng: number; maxLng: number } | null =
       null;
 
-    // 優先使用 bounds 參數
     if (params.bounds) {
       const [lat1, lng1, lat2, lng2] = params.bounds.split(',').map(Number);
       viewBounds = {
@@ -352,27 +317,9 @@ export class EventService {
         maxLng: Math.max(lng1, lng2),
       };
     }
-    // 如果沒有 bounds 但有 center + zoom，計算視窗邊界
-    else if (params.center && params.zoom !== undefined) {
-      const [centerLat, centerLng] = params.center.split(',').map(Number);
 
-      // 根據 zoom 級別計算視窗大小（度數）
-      // zoom 越高，視窗越小
-      const latDelta = this.getLatitudeDeltaFromZoom(params.zoom);
-      const lngDelta = this.getLongitudeDeltaFromZoom(params.zoom, centerLat);
-
-      viewBounds = {
-        minLat: centerLat - latDelta / 2,
-        maxLat: centerLat + latDelta / 2,
-        minLng: centerLng - lngDelta / 2,
-        maxLng: centerLng + lngDelta / 2,
-      };
-    }
-
-    // 套用視窗篩選
     if (viewBounds) {
       events = events.filter(event => {
-        // 檢查座標是否存在且有效
         if (!event.location?.coordinates?.lat || !event.location?.coordinates?.lng) {
           console.warn(`Event ${event.id} missing coordinates:`, event.location);
           return false; // 排除缺少座標的活動
@@ -389,18 +336,14 @@ export class EventService {
       });
     }
 
-    // 轉換為地圖格式並按開始時間排序
     const filteredEvents = events
       .filter(event => {
-        // 確保活動有完整的座標資料
         return event.location?.coordinates?.lat && event.location?.coordinates?.lng;
       })
       .sort((a, b) => {
-        // 按開始時間排序 (時間早的在前)
         return a.datetime.start.toMillis() - b.datetime.start.toMillis();
       });
 
-    // 批量查詢收藏狀態
     let favoritedEventIds = new Set<string>();
     if (userId) {
       const eventIds = filteredEvents.map(e => e.id);
@@ -519,7 +462,6 @@ export class EventService {
       return this.prepareEventForResponse(cachedResult, userId);
     }
 
-    // 先嘗試直接用 Firestore ID 查詢
     const doc = await withTimeoutAndRetry(() => this.collection.doc(eventId).get());
 
     if (doc.exists) {
@@ -529,7 +471,6 @@ export class EventService {
       return this.prepareEventForResponse(rawEvent, userId);
     }
 
-    // Firestore ID 找不到時，改用 slug 查詢
     const slugSnapshot = await withTimeoutAndRetry(() =>
       this.collection.where('slug', '==', eventId).limit(1).get()
     );
@@ -543,7 +484,6 @@ export class EventService {
 
     if (!isAllowed(rawEvent)) return null;
 
-    // 同時以 slug 和實際 ID 快取
     cache.set(`event:${rawEvent.id}`, rawEvent, 1440, cacheVersion);
     cache.set(cacheKey, rawEvent, 1440, cacheVersion);
 
@@ -567,7 +507,6 @@ export class EventService {
       throw new AppError(403, 'EVENT_SOURCE_FORBIDDEN', '只有管理員可以建立匯入來源的活動');
     }
 
-    // 驗證所有藝人是否存在且已審核（並行查詢）
     const artistDocs = await Promise.all(
       eventData.artistIds.map((artistId: string) =>
         withTimeoutAndRetry(() => db.collection('artists').doc(artistId).get())
@@ -596,7 +535,6 @@ export class EventService {
       artistSlugsOrFallbacks.push(artistSlug || artistId.substring(0, 6).toLowerCase());
     }
 
-    // 驗證座標資料
     if (!eventData.location?.coordinates?.lat || !eventData.location?.coordinates?.lng) {
       throw new AppError(
         400,
@@ -609,7 +547,6 @@ export class EventService {
     const now = Timestamp.now();
     const startTimestamp = this.parseDateTime(eventData.datetime.start);
 
-    // 先預先生成 docRef 以取得 ID，供生成 slug 使用
     const docRef = this.collection.doc();
     const slug = generateEventSlug(artistSlugsOrFallbacks, startTimestamp, docRef.id);
 
@@ -646,20 +583,12 @@ export class EventService {
 
     await withTimeoutAndRetry(() => docRef.set(newEvent));
 
-    // 清除相關快取（新增事件會影響藝人的活動統計）
-    cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
-    cache.clearPattern('admin:events:');
-
-    // 清除相關 artists 的 eventCount 快取
+    this.invalidateEventLists();
     eventData.artistIds.forEach((artistId: string) => {
       cache.delete(`artist:${artistId}:eventCount`);
     });
-
-    // 清除 artists 統計快取（因為新增事件會影響藝人的活動數量）
     cache.clearPattern('artists:stats:');
 
-    // 通知管理員有新投稿（非同步，不阻塞回應）
     sendEventSubmissionNotification(userEmail || undefined, eventData.title).catch(err => {
       console.error('[email] event submission notification error:', err);
     });
@@ -686,21 +615,17 @@ export class EventService {
 
     const eventData = doc.data() as CoffeeEvent;
 
-    // 檢查權限：管理員、投稿者可以編輯
     if (userRole !== 'admin' && eventData?.createdBy !== userId) {
       throw new AppError(403, 'EVENT_EDIT_FORBIDDEN', '權限不足');
     }
 
-    // 準備更新資料
     const updates: Record<string, unknown> = {
       updatedAt: Timestamp.now(),
     };
 
-    // 只更新提供的欄位
     if (updateData.title !== undefined) updates.title = updateData.title;
     if (updateData.description !== undefined) updates.description = updateData.description;
     if (updateData.location !== undefined) {
-      // 驗證座標資料
       if (!updateData.location?.coordinates?.lat || !updateData.location?.coordinates?.lng) {
         throw new AppError(
           400,
@@ -730,7 +655,6 @@ export class EventService {
       updates.untilGone = updateData.untilGone ? true : FieldValue.delete();
     }
 
-    // 處理時間資料
     if (updateData.datetime) {
       updates.datetime = {
         start: this.parseDateTime(updateData.datetime.start),
@@ -740,23 +664,16 @@ export class EventService {
 
     await syncEventVenue(eventId, updates);
 
-    // 清除相關快取
-    cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
-    cache.delete(`event:${eventId}`);
-    if (eventData.slug) cache.delete(`event:${eventData.slug}`);
-    cache.clearPattern('admin:events:');
+    this.invalidateEvent(eventId, eventData.slug);
     // Favorites responses embed full event docs (dates, untilGone)
     cache.clearPattern('favorites:');
     // Top artists counts approved, not-ended events, so only a date change on one can shift it.
     if (updateData.datetime && eventData.status === 'approved') cache.clearPattern('artists:top:');
 
-    // 清除相關藝人的統計快取（編輯事件可能會影響藝人的活動統計）
     if (eventData?.artists && Array.isArray(eventData.artists)) {
       eventData.artists.forEach((artist: { id: string }) => {
         cache.delete(`artist:${artist.id}:eventCount`);
       });
-      // 清除統計快取
       cache.clearPattern('artists:stats:');
     }
 
@@ -790,9 +707,7 @@ export class EventService {
     // 如果是 rejected 且有提供 reason，則加入 rejectedReason
     if (status === 'rejected' && reason) {
       updateData.rejectedReason = reason;
-    }
-    // 如果是 approved，清除之前的 rejectedReason
-    else if (status === 'approved') {
+    } else if (status === 'approved') {
       updateData.rejectedReason = null;
     }
 
@@ -820,17 +735,8 @@ export class EventService {
       await syncEventVenue(eventId);
     }
 
-    // 清除相關快取
-    cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
-    cache.delete(`event:${eventId}`);
-    if (existingData.slug) cache.delete(`event:${existingData.slug}`);
-    cache.clearPattern('admin:events:');
-
-    // 清除基礎快取，因為 activeEventIds 改變會影響統計
-    cache.delete('artists:approved');
-    // 清除熱門藝人快取，因為活動數量改變會影響排名
-    cache.clearPattern('artists:top:');
+    this.invalidateEvent(eventId, existingData.slug);
+    this.invalidateArtistAggregates();
 
     const updatedDoc = await withTimeoutAndRetry(() => docRef.get());
     const updatedEvent = {
@@ -838,7 +744,6 @@ export class EventService {
       ...updatedDoc.data(),
     } as CoffeeEvent;
 
-    // 審核通過時寄送通知信（非同步，不阻塞回應）
     if (status === 'approved' && existingData.createdByEmail) {
       this.sendApprovalEmailAsync([{ ...existingData, id: eventId }]);
     }
@@ -846,7 +751,6 @@ export class EventService {
     return updatedEvent;
   }
 
-  // 批次審核活動 (減少快取清除次數)
   async batchUpdateEventStatus(
     updates: Array<{
       eventId: string;
@@ -864,12 +768,10 @@ export class EventService {
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Firebase 問題，請檢查環境變數');
     }
 
-    // 先讀取所有需要更新的 events，以便取得 artists 資訊
     const eventDocs = await Promise.all(
       updates.map(update => withTimeoutAndRetry(() => this.collection.doc(update.eventId).get()))
     );
 
-    // 檢查所有 events 是否存在
     const missingEvents = eventDocs
       .map((doc, index) => (!doc.exists ? updates[index].eventId : null))
       .filter((id): id is string => id !== null);
@@ -878,14 +780,12 @@ export class EventService {
       throw new AppError(404, 'EVENT_NOT_FOUND', `活動不存在: ${missingEvents.join(', ')}`);
     }
 
-    // 使用 Firestore 的 batch 操作批次更新 events
     const eventBatch = db.batch();
     const approvedEvents: Array<{ eventId: string; artistIds: string[] }> = [];
     const approvedVenueLinks: Array<{ eventId: string; placeId: string }> = [];
     const approvedEventsForEmail: CoffeeEvent[] = [];
     const rejectedEventsForEmail: Array<CoffeeEvent & { reason: string }> = [];
 
-    // 為每個活動建立個別的更新資料
     for (let i = 0; i < updates.length; i++) {
       const update = updates[i];
       const doc = eventDocs[i];
@@ -909,12 +809,9 @@ export class EventService {
       // 如果是 rejected 且有提供 reason，則加入 rejectedReason
       if (update.status === 'rejected' && update.reason) {
         updateData.rejectedReason = update.reason;
-      }
-      // 如果是 approved，清除之前的 rejectedReason
-      else if (update.status === 'approved') {
+      } else if (update.status === 'approved') {
         updateData.rejectedReason = null;
 
-        // 收集需要更新 activeEventIds 的 artists
         if (existingData.artists && Array.isArray(existingData.artists)) {
           approvedEvents.push({
             eventId: update.eventId,
@@ -922,7 +819,6 @@ export class EventService {
           });
         }
 
-        // 收集需要更新 eventRefs 的 venue
         if (existingData.location?.placeId) {
           approvedVenueLinks.push({
             eventId: update.eventId,
@@ -930,14 +826,12 @@ export class EventService {
           });
         }
 
-        // 收集用於寄信的 event 資料
         approvedEventsForEmail.push({ ...existingData, id: update.eventId });
       }
 
       eventBatch.update(docRef, updateData);
     }
 
-    // 執行批次更新 events
     await withTimeoutAndRetry(() => eventBatch.commit());
 
     // 狀態一旦成功寫入，立即清除收藏快取，不受後續 artists/venue 同步流程成功與否影響
@@ -949,38 +843,25 @@ export class EventService {
       this.sendRejectionEmailAsync(rejectedEventsForEmail);
     }
 
-    // 批次更新所有相關 artists 的 activeEventIds
     if (approvedEvents.length > 0) {
       await this.batchUpdateArtistsActiveEventIds(approvedEvents);
     }
 
-    // 批次更新所有相關 venue 的 eventRefs + eventCount
     if (approvedVenueLinks.length > 0) {
       await this.batchUpdateVenueEventRefs(approvedVenueLinks);
     }
 
-    // 清除相關快取（只清一次，大幅減少 DB 負擔）
-    cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
-    cache.clearPattern('admin:events:');
-    // 清除基礎快取，因為 activeEventIds 改變會影響統計
-    cache.delete('artists:approved');
-    // 清除熱門藝人快取，因為活動數量改變會影響排名
-    cache.clearPattern('artists:top:');
+    this.invalidateEventLists();
+    this.invalidateArtistAggregates();
 
-    // 清除相關活動的個別快取
     for (let i = 0; i < updates.length; i++) {
-      cache.delete(`event:${updates[i].eventId}`);
-      const slug = (eventDocs[i].data() as CoffeeEvent)?.slug;
-      if (slug) cache.delete(`event:${slug}`);
+      this.invalidateEventKeys(updates[i].eventId, (eventDocs[i].data() as CoffeeEvent)?.slug);
     }
 
-    // 審核通過時寄送通知信（非同步，不阻塞回應）
     if (approvedEventsForEmail.length > 0) {
       this.sendApprovalEmailAsync(approvedEventsForEmail);
     }
 
-    // 返回更新的結果
     const results: CoffeeEvent[] = updates.map(update => {
       const doc = eventDocs.find(d => d.id === update.eventId);
       if (!doc || !doc.exists) {
@@ -1012,7 +893,6 @@ export class EventService {
     if (!db) return;
 
     try {
-      // 收集所有需要更新的 artistId 和對應的 eventIds
       const artistEventMap = new Map<string, string[]>();
 
       for (const { eventId, artistIds } of approvedEvents) {
@@ -1024,14 +904,12 @@ export class EventService {
         }
       }
 
-      // 批次讀取所有 artists
       const artistDocs = await Promise.all(
         Array.from(artistEventMap.keys()).map(artistId =>
           withTimeoutAndRetry(() => db.collection('artists').doc(artistId).get())
         )
       );
 
-      // 使用 batch 批次更新
       const artistBatch = db.batch();
 
       for (let i = 0; i < artistDocs.length; i++) {
@@ -1043,7 +921,6 @@ export class EventService {
           const artistData = artistDoc.data();
           const activeEventIds = artistData?.activeEventIds || [];
 
-          // 加入所有新的 eventIds（去重）
           for (const eventId of eventIds) {
             if (!activeEventIds.includes(eventId)) {
               activeEventIds.push(eventId);
@@ -1060,7 +937,6 @@ export class EventService {
     }
   }
 
-  // 非同步寄送審核通過通知信（不阻塞主流程）
   private sendApprovalEmailAsync(events: CoffeeEvent[]): void {
     const getUserDisplayName = async (userId: string): Promise<string | undefined> => {
       const user = await this.userService.getUserById(userId);
@@ -1081,7 +957,6 @@ export class EventService {
     );
   }
 
-  // 重新送審功能
   async resubmitEvent(
     eventId: string,
     userId: string
@@ -1096,12 +971,10 @@ export class EventService {
 
     const existingData = doc.data() as CoffeeEvent;
 
-    // 檢查權限：只有創建者可以重新送審
     if (existingData.createdBy !== userId) {
       throw new AppError(403, 'EVENT_RESUBMIT_FORBIDDEN', '權限不足: 只能重新送審自己的投稿');
     }
 
-    // 只有 rejected 狀態可以重新送審
     if (existingData.status !== 'rejected') {
       throw new AppError(409, 'EVENT_RESUBMIT_INVALID_STATE', '只能重新送審已拒絕的活動');
     }
@@ -1114,14 +987,8 @@ export class EventService {
 
     await withTimeoutAndRetry(() => docRef.update(updateData));
 
-    // 清除相關快取
-    cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
-    cache.delete(`event:${eventId}`);
-    if (existingData.slug) cache.delete(`event:${existingData.slug}`);
-    cache.clearPattern('admin:events:');
+    this.invalidateEvent(eventId, existingData.slug);
 
-    // 通知管理員有重新送審（非同步，不阻塞回應）
     if (existingData.createdByEmail) {
       sendEventSubmissionNotification(existingData.createdByEmail, existingData.title).catch(
         err => {
@@ -1180,15 +1047,12 @@ export class EventService {
 
     const eventData = doc.data() as CoffeeEvent;
 
-    // 檢查權限：管理員、投稿者可以刪除
     if (userRole !== 'admin' && eventData?.createdBy !== userId) {
       throw new AppError(403, 'EVENT_DELETE_FORBIDDEN', '權限不足');
     }
 
-    // 刪除所有用戶對此活動的收藏
     await this.userService.removeAllFavoritesForEvent(eventId);
 
-    // 從相關 artists 的 activeEventIds 中移除
     if (eventData?.artists && Array.isArray(eventData.artists)) {
       await this.removeEventFromArtists(
         eventData.artists.map((a: { id: string }) => a.id),
@@ -1196,23 +1060,12 @@ export class EventService {
       );
     }
 
-    // 直接刪除文件（不再使用軟刪除）
     await withTimeoutAndRetry(() => docRef.delete());
 
-    // 清除相關快取
-    cache.clearPattern('events:');
-    cache.clearPattern('map-data:');
-    cache.delete(`event:${eventId}`);
-    if (eventData.slug) cache.delete(`event:${eventData.slug}`);
-    cache.clearPattern('admin:events:');
-
-    // 清除基礎快取，因為 activeEventIds 改變會影響統計
-    cache.delete('artists:approved');
-    // 清除熱門藝人快取，因為活動數量改變會影響排名
-    cache.clearPattern('artists:top:');
+    this.invalidateEvent(eventId, eventData.slug);
+    this.invalidateArtistAggregates();
   }
 
-  // 從 artists 的 activeEventIds 中移除 eventId
   private async removeEventFromArtists(artistIds: string[], eventId: string): Promise<void> {
     if (!db) return;
 
@@ -1251,7 +1104,6 @@ export class EventService {
     // No result cache: filtering the in-memory base is cheap and never serves ended events.
     let events = await this.getApprovedActiveEventsBase();
 
-    // 客戶端過濾
     if (criteria.query) {
       const searchTerm = criteria.query.toLowerCase();
       events = events.filter(
@@ -1266,7 +1118,6 @@ export class EventService {
       events = events.filter(event => event.location.address.toLowerCase().includes(locationTerm));
     }
 
-    // 藝人名稱搜尋（在新的 artists 陣列中搜尋）
     if (criteria.artistName) {
       const artistNameTerm = criteria.artistName.toLowerCase();
       events = events.filter(event =>
@@ -1278,16 +1129,6 @@ export class EventService {
     return events.sort((a, b) => a.datetime.start.toMillis() - b.datetime.start.toMillis());
   }
 
-  /** 與前端「我的投稿」一致：rejected 置頂，其餘依建立時間新到舊 */
-  private sortEventsForMySubmissionsList(events: CoffeeEvent[]): CoffeeEvent[] {
-    return [...events].sort((a, b) => {
-      const ar = a.status === 'rejected' ? 0 : 1;
-      const br = b.status === 'rejected' ? 0 : 1;
-      if (ar !== br) return ar - br;
-      return this.timestampToMillis(b.createdAt) - this.timestampToMillis(a.createdAt);
-    });
-  }
-
   /** 分頁取得當前用戶投稿活動（與 getFavorites 相同 page/limit 語意） */
   async getUserSubmittedEventsPaginated(
     userId: string,
@@ -1295,9 +1136,6 @@ export class EventService {
     limit = 20
   ): Promise<UserSubmissionsEventsListResponse> {
     this.checkFirebaseConfig();
-
-    const safePage = Math.max(1, page);
-    const safeLimit = Math.min(Math.max(1, limit), 100);
 
     const eventsSnapshot = await withTimeoutAndRetry(() =>
       this.collection.where('createdBy', '==', userId).get()
@@ -1311,53 +1149,10 @@ export class EventService {
         }) as CoffeeEvent
     );
 
-    const sorted = this.sortEventsForMySubmissionsList(events);
-
-    const pending = sorted.filter(e => e.status === 'pending').length;
-    const approved = sorted.filter(e => e.status === 'approved').length;
-    const total = sorted.length;
-    const totalPages = total === 0 ? 0 : Math.ceil(total / safeLimit);
-    const clampedPage = total === 0 ? 1 : Math.min(safePage, Math.max(1, totalPages));
-    const skipClamped = (clampedPage - 1) * safeLimit;
-    const pageItems = sorted.slice(skipClamped, skipClamped + safeLimit);
-
-    return {
-      events: toPublicEvents(pageItems),
-      summary: { total, pending, approved },
-      pagination: {
-        page: clampedPage,
-        limit: safeLimit,
-        total,
-        totalPages,
-      },
-    };
-  }
-
-  // 自動清理過期活動的方法（用於 Cloud Function）
-  async cleanupExpiredEvents(): Promise<void> {
-    this.checkFirebaseConfig();
-    const oneWeekAgo = Timestamp.fromDate(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
-
-    const expiredEvents = await withTimeoutAndRetry(() =>
-      this.collection.where('datetime.end', '<', oneWeekAgo).get()
+    const { items, summary, pagination } = paginateMySubmissions(events, page, limit, e =>
+      this.timestampToMillis(e.createdAt)
     );
-
-    if (!db) {
-      throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Firebase 問題，請檢查環境變數');
-    }
-
-    if (expiredEvents.size === 0) {
-      return;
-    }
-
-    const batch = db.batch();
-
-    expiredEvents.docs.forEach(doc => {
-      // 直接刪除過期活動（不再使用軟刪除）
-      batch.delete(doc.ref);
-    });
-
-    await batch.commit();
+    return { events: toPublicEvents(items), summary, pagination };
   }
 
   async incrementViewCount(eventId: string): Promise<void> {
@@ -1440,14 +1235,12 @@ export class EventService {
     return timestamp?.toMillis?.() ?? 0;
   }
 
-  // 私有方法：活動排序
   private sortEvents(
     events: CoffeeEvent[],
     sortBy?: 'title' | 'startTime' | 'createdAt',
     sortOrder: 'asc' | 'desc' = 'desc'
   ): CoffeeEvent[] {
     if (!sortBy) {
-      // 預設按創建時間排序（最新在前）
       return events.sort((a, b) => {
         return this.timestampToMillis(b.createdAt) - this.timestampToMillis(a.createdAt);
       });

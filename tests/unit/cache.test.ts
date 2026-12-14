@@ -270,16 +270,5 @@ describe('MemoryCache', () => {
       expect(cache.get('events:pending')).toBeNull();
       expect(cache.get('other:key')).toBe('value3');
     });
-
-    it('should return correct stats', () => {
-      cache.set('key1', 'value1', 60);
-      cache.set('key2', 'value2', 60);
-
-      const stats = cache.getStats();
-
-      expect(stats.size).toBe(2);
-      expect(stats.keys).toContain('key1');
-      expect(stats.keys).toContain('key2');
-    });
   });
 });

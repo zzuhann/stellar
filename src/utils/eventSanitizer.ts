@@ -1,11 +1,7 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { CoffeeEvent, EventSource } from '../models/types';
 
-/**
- * Strip internal-only fields before an event is serialized into a public API response.
- * - createdByEmail: submitter PII, only used internally (approval/rejection notification emails)
- * - source: operational field (import vs submission), only admin endpoints expose it
- */
+/** Strip createdByEmail (submitter PII) and source (admin-only) from public responses */
 export function toPublicEvent<T extends CoffeeEvent>(
   event: T
 ): Omit<T, 'createdByEmail' | 'source'> {
@@ -37,13 +33,7 @@ type WithIsoDatetime<T extends { datetime: { start: Timestamp; end: Timestamp } 
   'datetime'
 > & { datetime: { start: string; end: string } };
 
-/**
- * Convert datetime.start/end from Firestore Timestamp to ISO 8601 strings for API responses.
- * Only applied to the GET /events list response, to match /events/map-data's existing format
- * (see eventService.getMapData). Does not touch Firestore-stored data, and is not wired into
- * toPublicEvent(s) so it doesn't change the response shape of other endpoints (detail, search,
- * trending, favorites) that still return raw Timestamp objects.
- */
+/** Timestamps to ISO strings, only for GET /events (matches /events/map-data); other endpoints still return raw Timestamps */
 export function serializeEventDatetime<
   T extends { datetime: { start: Timestamp; end: Timestamp } },
 >(event: T): WithIsoDatetime<T> {
@@ -62,15 +52,7 @@ export function serializeEventsDatetime<
   return events.map(serializeEventDatetime);
 }
 
-/**
- * Check whether an event's datetime is usable (not corrupted).
- * Corrupted data only reaches Firestore via manual/external writes — the normal
- * submit path validates datetime with Zod before writing — but when it happens,
- * callers must drop the event rather than crash the whole list (see eventService's
- * getApprovedActiveEventsBase, which reads Timestamp.toMillis() right after this).
- *
- * Returns a human-readable reason string if invalid, or null if the datetime is usable.
- */
+/** Null when the datetime is usable, else a reason string. Corrupted docs only come from manual writes; callers must drop them rather than throw. */
 export function getInvalidEventDatetimeReason(event: {
   datetime?: { start?: unknown; end?: unknown };
 }): string | null {
@@ -95,11 +77,7 @@ export function getInvalidEventDatetimeReason(event: {
   return null;
 }
 
-/**
- * Drop events whose datetime is corrupted, logging each skipped id, so one bad
- * Firestore doc can't make a whole list throw on Timestamp.toMillis().
- * Use on any raw coffeeEvents read before touching datetime.
- */
+/** Drop (and log) events with corrupted datetime so one bad doc can't make a list throw; use on any raw coffeeEvents read */
 export function filterOutCorruptedDatetime<
   T extends { id: string; datetime?: { start?: unknown; end?: unknown } },
 >(events: T[]): T[] {

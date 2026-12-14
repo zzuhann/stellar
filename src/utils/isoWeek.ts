@@ -1,15 +1,4 @@
-/**
- * ISO 8601 week string ("YYYY-Www") for a given date, UTC-based.
- *
- * The ISO week containing Jan 1 may belong to the previous or next year
- * (e.g. 2025-12-29 belongs to 2026-W01 because week 1 always contains the
- * year's first Thursday). Used by venueService.computeActiveWeeks to
- * deduplicate event dates into distinct active weeks.
- *
- * Deliberately UTC-based, not Asia/Taipei — the codebase has no existing
- * timezone-conversion convention, and the window is week-granular so a
- * UTC-boundary date rolling to the "wrong" day has no practical effect.
- */
+/** ISO 8601 week "YYYY-Www" (UTC-based; the week of Jan 1 may belong to the adjacent year). Used by venueService.computeActiveWeeks. */
 export function getIsoWeekString(date: Date): string {
   // Normalize to a UTC midnight instant, then find the Thursday of that ISO week
   // (Mon=0 .. Sun=6 so Thursday is offset +3 from Monday).

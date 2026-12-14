@@ -3,7 +3,6 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-// 檢查是否有 Firebase 設定
 const hasFirebaseConfig = !!(
   process.env.FIREBASE_PROJECT_ID &&
   process.env.FIREBASE_PRIVATE_KEY &&
@@ -15,14 +14,10 @@ let auth: admin.auth.Auth | null;
 
 if (hasFirebaseConfig) {
   try {
-    // 處理 private key 格式
     let privateKey = process.env.FIREBASE_PRIVATE_KEY;
     if (privateKey) {
-      // 移除開頭和結尾的引號
       privateKey = privateKey.replace(/^["']|["']$/g, '');
-      // 處理換行符號
       privateKey = privateKey.replace(/\\n/g, '\n');
-      // 確保 private key 格式正確
       if (!privateKey.includes('-----BEGIN PRIVATE KEY-----')) {
         throw new Error('Invalid private key format');
       }
@@ -64,4 +59,3 @@ if (hasFirebaseConfig) {
 }
 
 export { db, auth, hasFirebaseConfig };
-export default admin;

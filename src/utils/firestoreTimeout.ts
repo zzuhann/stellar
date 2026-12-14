@@ -1,16 +1,13 @@
-/**
- * Firestore 查詢超時和重試包裝函數
- * 解決間歇性 CORS 錯誤問題
- */
+/** Firestore query timeout and retry wrappers (mitigates intermittent CORS errors) */
 
-export class FirestoreTimeoutError extends Error {
+class FirestoreTimeoutError extends Error {
   constructor(timeout: number) {
     super(`Firestore query timed out after ${timeout}ms`);
     this.name = 'FirestoreTimeoutError';
   }
 }
 
-export class FirestoreRetryError extends Error {
+class FirestoreRetryError extends Error {
   readonly cause: Error;
 
   constructor(attempts: number, lastError: Error) {
@@ -20,9 +17,7 @@ export class FirestoreRetryError extends Error {
   }
 }
 
-/**
- * 為 Firestore 查詢添加超時機制
- */
+/** Timeout wrapper */
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number = 15000): Promise<T> {
   return Promise.race([
     promise,
@@ -34,9 +29,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number = 15000): Promise
   ]);
 }
 
-/**
- * 為 Firestore 查詢添加重試機制
- */
+/** Retry wrapper */
 async function withRetry<T>(
   operation: () => Promise<T>,
   maxAttempts: number = 3,
@@ -55,7 +48,6 @@ async function withRetry<T>(
         willRetry: attempt < maxAttempts,
       });
 
-      // 如果不是最後一次嘗試，等待一段時間再重試
       if (attempt < maxAttempts) {
         await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
       }
@@ -65,9 +57,7 @@ async function withRetry<T>(
   throw new FirestoreRetryError(maxAttempts, lastError);
 }
 
-/**
- * 綜合超時和重試的 Firestore 查詢包裝函數
- */
+/** Timeout and retry combined */
 export function withTimeoutAndRetry<T>(
   operation: () => Promise<T>,
   options: {

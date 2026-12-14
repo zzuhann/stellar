@@ -1,117 +1,38 @@
-import rateLimit from 'express-rate-limit';
+import { makeLimiter } from './makeLimiter';
 
-export const venuesListLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 180,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many venue list requests, please try again later', code: 'RATE_LIMITED' },
-});
+export const venuesListLimiter = makeLimiter(180, 'venue list requests');
 
 // Same limits as the list, but its own counter so dictionary fetches don't eat list quota
-export const venueTagDictionaryLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 180,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'Too many tag dictionary requests, please try again later',
-    code: 'RATE_LIMITED',
-  },
-});
+export const venueTagDictionaryLimiter = makeLimiter(180, 'tag dictionary requests');
 
-export const venueDetailLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'Too many venue detail requests, please try again later',
-    code: 'RATE_LIMITED',
-  },
-});
+export const venueDetailLimiter = makeLimiter(120, 'venue detail requests');
 
-export const eventViewLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many event view requests, please try again later', code: 'RATE_LIMITED' },
-});
+export const eventViewLimiter = makeLimiter(120, 'event view requests');
 
-export const venueViewLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many venue view requests, please try again later', code: 'RATE_LIMITED' },
-});
+export const venueViewLimiter = makeLimiter(120, 'venue view requests');
 
-export const venueSubmissionImageLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 60,
+export const venueSubmissionImageLimiter = makeLimiter(60, 'image uploads', {
   skipFailedRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many image uploads, please try again later', code: 'RATE_LIMITED' },
 });
 
-export const venueSubmissionLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 5,
+export const venueSubmissionLimiter = makeLimiter(5, 'venue submissions', {
+  windowMin: 60,
   skipFailedRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many venue submissions, please try again later', code: 'RATE_LIMITED' },
 });
 
-export const venueSubmissionPlacesLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 300,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many place searches, please try again later', code: 'RATE_LIMITED' },
-});
+export const venueSubmissionPlacesLimiter = makeLimiter(300, 'place searches');
 
 // 貼文匯入輔助（僅限 admin）：非規則強制要求（端點本身已需要登入），
 // 純粹防呆，避免 token 外流或誤觸發造成 Gemini/R2 費用暴增，見 design-backend.md
-export const importParseCaptionLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'Too many caption parse requests, please try again later',
-    code: 'RATE_LIMITED',
-  },
-});
+export const importParseCaptionLimiter = makeLimiter(30, 'caption parse requests');
 
-export const importFetchImageLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many image fetch requests, please try again later', code: 'RATE_LIMITED' },
-});
+export const importFetchImageLimiter = makeLimiter(120, 'image fetch requests');
 
 // 每次呼叫都會打 Google Places，限流是為了守配額
-export const venuePlaceReselectLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'Too many place reselect requests, please try again later',
-    code: 'RATE_LIMITED',
-  },
-});
+export const venuePlaceReselectLimiter = makeLimiter(30, 'place reselect requests');
 
 // The contact form emails whatever address the caller types; cap sends so it can't be used as a mailer
-export const contactLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 5,
+export const contactLimiter = makeLimiter(5, 'contact submissions', {
+  windowMin: 60,
   skipFailedRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many contact submissions, please try again later', code: 'RATE_LIMITED' },
 });

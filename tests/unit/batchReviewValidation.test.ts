@@ -130,10 +130,7 @@ describe('rejected reason is required (single review / reject schemas)', () => {
     return result.error!.issues[0];
   };
 
-  const reviewSchemas = [
-    ['artistSchemas.review', artistSchemas.review],
-    ['eventSchemas.review', eventSchemas.review],
-  ] as const;
+  const reviewSchemas = [['artistSchemas.review', artistSchemas.review]] as const;
   const rejectSchemas = [
     ['artistSchemas.reject', artistSchemas.reject],
     ['eventSchemas.reject', eventSchemas.reject],
@@ -182,10 +179,6 @@ describe('rejected reason is required (single review / reject schemas)', () => {
 
   it('artistSchemas.review: exists without reason passes', () => {
     expect(artistSchemas.review.safeParse({ status: 'exists' }).success).toBe(true);
-  });
-
-  it('eventSchemas.review: status exists is rejected', () => {
-    expect(eventSchemas.review.safeParse({ status: 'exists' }).success).toBe(false);
   });
 });
 
