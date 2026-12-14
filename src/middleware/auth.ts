@@ -6,6 +6,8 @@ export type AuthenticatedRequest = Request & {
     uid: string;
     email: string;
     role: 'user' | 'admin';
+    // Firebase token's firebase.sign_in_provider, e.g. 'google.com' or 'anonymous'
+    signInProvider?: string;
   };
 };
 
@@ -33,6 +35,7 @@ export const authenticateToken = async (
       uid: decodedToken.uid,
       email: decodedToken.email || '',
       role: userData?.role || 'user',
+      signInProvider: decodedToken.firebase?.sign_in_provider,
     };
 
     next();

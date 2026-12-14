@@ -17,6 +17,8 @@ tags:
     description: 場地
   - name: artists
     description: 藝人
+  - name: admin
+    description: 管理員專用
 
 paths:
   /events:
@@ -88,7 +90,10 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreateEventData' }
       responses:
-        '201': { description: 建立成功 }
+        '201':
+          description: >-
+            建立成功，回傳公開欄位（不含 createdByEmail、source）。source=import（只有管理員能建）時
+            額外回傳 previewKey，前端用它組主辦預覽頁網址 `/event/{id}/preview?k={previewKey}`（前端頁面，單數 event）。
         '400':
           description: >-
             缺少必填欄位，或 reservation.startAt 有值但 reservation.url
@@ -257,6 +262,7 @@ paths:
     delete:
       tags: [events]
       summary: 刪除活動
+      description: 投稿者本人或 admin 可刪。主辦刪除認領的匯入活動（source=import、刪除者不是 admin）時會寄信通知管理員。
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/idPath'
@@ -299,6 +305,146 @@ paths:
                   error: 'Too many requests, please try again later',
                   code: RATE_LIMITED,
                 }
+
+  /events/{id}/preview:
+    get:
+      tags: [events]
+      summary: 主辦預覽連結：讀取匯入活動（免登入，有 rate limit）
+      description: >-
+        連結有效的條件：source 是 import、status 是 pending、createdBy 的 users 文件 role 是
+        admin、k 等於活動的 previewKey、活動還沒結束（datetime.end >= 現在）。一律回 200，
+        用 state 區分；任何條件不成立都回同一個 `{ state: invalid }`，不透露是哪個條件。
+        只接受 Firestore id，不接受 slug。回應帶 `X-Robots-Tag: noindex`、`Cache-Control: no-store`。
+      parameters:
+        - $ref: '#/components/parameters/idPath'
+        - in: query
+          name: k
+          required: true
+          description: previewKey
+          schema: { type: string }
+      responses:
+        '200':
+          description: 預覽狀態
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventPreviewResponse' }
+        '429': { description: 超過 rate limit（15 分鐘 60 次，code RATE_LIMITED） }
+
+  /events/{id}/preview/publish:
+    post:
+      tags: [events]
+      summary: 主辦預覽連結：直接上架（免登入，有 rate limit）
+      description: >-
+        在 Firestore transaction 裡重新檢查「連結有效」，成立就把 pending 改成 approved，
+        之後走跟管理員審核通過相同的流程（藝人 activeEventIds、場地同步、快取）。投稿者仍是
+        管理員，所以不寄「審核通過」信；改寄信通知管理員（ADMIN_NOTIFY_EMAIL）。
+      parameters:
+        - $ref: '#/components/parameters/idPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventPreviewActionRequest' }
+      responses:
+        '200':
+          description: 已上架
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventPreviewPublished' }
+        '400':
+          description: 沒帶 k
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '409':
+          description: 連結已失效（含已上架、已被認領、已結束、key 錯、活動不存在）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: 預覽連結已失效, code: PREVIEW_LINK_INVALID }
+        '429': { description: 超過 rate limit（15 分鐘 20 次，code RATE_LIMITED） }
+
+  /events/{id}/preview/claim:
+    post:
+      tags: [events]
+      summary: 主辦預覽連結：認領（要 Google 登入）
+      description: >-
+        只收 Google 帳號（Firebase token 的 firebase.sign_in_provider 是 google.com）。
+        在 transaction 裡重新檢查「連結有效」，成立就把 createdBy、createdByEmail 換成登入者，
+        status 維持 pending，並寄信通知管理員。認領後連結失效，活動出現在主辦的「我的投稿」。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/idPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventPreviewActionRequest' }
+      responses:
+        '200':
+          description: 已認領
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, id, slug]
+                properties:
+                  state: { type: string, enum: [claimed] }
+                  id: { type: string }
+                  slug: { type: string, nullable: true }
+        '400':
+          description: 沒帶 k
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '401': { description: 沒登入或 token 無效（AUTH_TOKEN_MISSING／AUTH_TOKEN_INVALID） }
+        '403':
+          description: 不是 Google 登入（訪客、email 密碼等）；連結仍然有效
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: 請使用 Google 帳號登入後再認領, code: PREVIEW_CLAIM_GOOGLE_REQUIRED }
+        '409':
+          description: 連結已失效（含已被別人認領、已上架、已結束、key 錯、活動不存在）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: 預覽連結已失效, code: PREVIEW_LINK_INVALID }
+
+  /admin/events/{id}/preview-key:
+    post:
+      tags: [admin]
+      summary: 重新產生匯入活動的預覽連結 key（僅 admin）
+      description: >-
+        換一組新的 previewKey，舊連結立即失效。沒有 previewKey 的舊匯入活動，按一次就會有。
+        不改 updatedAt。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/idPath'
+      responses:
+        '200':
+          description: 新的 key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, previewKey]
+                properties:
+                  id: { type: string }
+                  previewKey: { type: string }
+        '403': { description: 非管理員（ADMIN_REQUIRED） }
+        '404':
+          description: 找不到活動
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: 活動不存在, code: EVENT_NOT_FOUND }
+        '409':
+          description: 不是匯入的活動
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: 只有匯入的活動有預覽連結, code: PREVIEW_KEY_NOT_IMPORT }
 
   /events/{id}/resubmit:
     patch:
@@ -1453,6 +1599,56 @@ components:
         start: { type: string, format: date-time }
         end: { type: string, format: date-time }
 
+    EventPreviewActionRequest:
+      type: object
+      required: [k]
+      properties:
+        k: { type: string, description: 預覽連結網址上的 previewKey（1–200 字） }
+
+    EventPreviewPublished:
+      type: object
+      required: [state, id, slug]
+      properties:
+        state: { type: string, enum: [published] }
+        id: { type: string }
+        slug:
+          type: string
+          nullable: true
+          description: 正式活動頁用 slug（沒有時用 id）
+
+    EventPreviewResponse:
+      description: >-
+        valid：可以預覽，event 是跟公開活動詳情一樣的欄位（不含 createdByEmail、source、previewKey）；
+        published：已上架且 key 正確，請導到正式活動頁；invalid：連結已失效。
+      oneOf:
+        - type: object
+          required: [state, event]
+          properties:
+            state: { type: string, enum: [valid] }
+            event: { $ref: '#/components/schemas/CoffeeEvent' }
+        - $ref: '#/components/schemas/EventPreviewPublished'
+        - type: object
+          required: [state]
+          properties:
+            state: { type: string, enum: [invalid] }
+
+    AdminEventFields:
+      description: >-
+        管理員 API（GET /events/admin/pending、GET /admin/events）回傳的活動，除了 CoffeeEvent
+        欄位外多帶這些。用 source + status + createdByRole 組出畫面狀態：import + pending +
+        createdByRole admin＝等主辦回覆；import + pending + createdByRole user＝主辦已接手。
+      type: object
+      properties:
+        source: { type: string, enum: [import, submission] }
+        createdByEmail: { type: string }
+        previewKey:
+          type: string
+          description: 只有匯入活動有；舊匯入活動可能沒有，按「重新產生」後就會有
+        createdByRole:
+          type: string
+          enum: [admin, user]
+          description: createdBy 使用者的角色；找不到使用者文件時視為 user
+
     CoffeeEvent:
       type: object
       properties:
@@ -1614,7 +1810,7 @@ components:
           description: >-
             選填，預設 submission。import 僅管理員可帶（匯入工具），非管理員帶 import 回 403
             EVENT_SOURCE_FORBIDDEN。建立後不可變；公開與本人回應不會回傳此欄位，僅管理員的
-            pending／活動列表會回傳。
+            pending／活動列表會回傳。source=import 建立時會產生 previewKey（見 201 回應）。
 
     UpdateEventData:
       type: object

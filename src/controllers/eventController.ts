@@ -110,8 +110,15 @@ export class EventController {
     }
 
     const event = await this.eventService.createEvent(eventData, userId, userEmail, req.user?.role);
-    // Never echo the submitter's email or the internal source back to the client
-    res.status(201).json(toPublicEvent(event));
+    // Never echo the submitter's email or the internal source back to the client.
+    // Only admins can create imports, so the import's previewKey goes back to an admin only.
+    res
+      .status(201)
+      .json(
+        event.previewKey
+          ? { ...toPublicEvent(event), previewKey: event.previewKey }
+          : toPublicEvent(event)
+      );
   };
 
   // 編輯活動

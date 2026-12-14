@@ -1,22 +1,29 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { CoffeeEvent, EventSource } from '../models/types';
 
+/** Fields that never leave the server in a public or owner response. */
+export type PrivateEventField = 'createdByEmail' | 'source' | 'previewKey';
+
 /**
  * Strip internal-only fields before an event is serialized into a public API response.
  * - createdByEmail: submitter PII, only used internally (approval/rejection notification emails)
  * - source: operational field (import vs submission), only admin endpoints expose it
+ * - previewKey: secret of the host preview link, only admin endpoints expose it
  */
-export function toPublicEvent<T extends CoffeeEvent>(
-  event: T
-): Omit<T, 'createdByEmail' | 'source'> {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { createdByEmail: _createdByEmail, source: _source, ...publicEvent } = event;
+export function toPublicEvent<T extends CoffeeEvent>(event: T): Omit<T, PrivateEventField> {
+  const {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    createdByEmail: _createdByEmail,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    source: _source,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    previewKey: _previewKey,
+    ...publicEvent
+  } = event;
   return publicEvent;
 }
 
-export function toPublicEvents<T extends CoffeeEvent>(
-  events: T[]
-): Omit<T, 'createdByEmail' | 'source'>[] {
+export function toPublicEvents<T extends CoffeeEvent>(events: T[]): Omit<T, PrivateEventField>[] {
   return events.map(toPublicEvent);
 }
 

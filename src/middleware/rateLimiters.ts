@@ -115,3 +115,20 @@ export const contactLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many contact submissions, please try again later', code: 'RATE_LIMITED' },
 });
+
+// Host preview link (no login): reads are cheap, but cap guessing and repeat clicks
+export const eventPreviewReadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many preview requests, please try again later', code: 'RATE_LIMITED' },
+});
+
+export const eventPreviewPublishLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many publish requests, please try again later', code: 'RATE_LIMITED' },
+});
