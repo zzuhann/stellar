@@ -52,7 +52,7 @@ export function escapeHtml(value: string): string {
 }
 
 // Shared shell for the user-facing mails. The contact confirmation omits the "any questions" intro.
-function renderLayout(contentHtml: string, { footerIntro = true } = {}): string {
+function renderLayout(contentHtml: string, { footerIntro = true, afterContent = '' } = {}): string {
   return `
 <!DOCTYPE html>
 <html>
@@ -91,13 +91,13 @@ function renderLayout(contentHtml: string, { footerIntro = true } = {}): string 
 <body>
   <div class="content">
 ${contentHtml}
-  </div>
+  </div>${afterContent}
 
   <div class="footer">
 ${footerIntro ? '    <p>如果有任何問題，也歡迎和我們聯繫</p>\n' : ''}    <p>
       Threads: <a href="https://www.threads.com/@_stellar.tw">@_stellar.tw</a><br>
       Instagram: <a href="https://www.instagram.com/_stellar.tw">@_stellar.tw</a><br>
-      Email: <a href="mailto:stellar.taiwan.2025@gmail.com">stellar.taiwan.2025@gmail.com</a>
+      Email: <a href="mailto:contact@stellar-zone.com">contact@stellar-zone.com</a>
     </p>
     <p>STELLAR 生咖地圖平台團隊</p>
   </div>
@@ -153,6 +153,19 @@ function groupByEmail<R, G>(
   return groups;
 }
 
+// Prefilled 來源 entry tells survey responses apart by entry point (specs/_product/survey-2026-12.md)
+const SURVEY_URL =
+  'https://docs.google.com/forms/d/e/1FAIpQLSd4sxZEnDxRzMaDuJmOGJAvoW40wjyDDo-P9tHcllBs-7be4g/viewform?usp=pp_url&entry.1187509988=';
+
+function surveyBlock(lines: string[], source: string): string {
+  const href = SURVEY_URL + encodeURIComponent(source);
+  return `
+  <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #eee;">
+    ${lines.map(line => `<p>${line}</p>`).join('\n    ')}
+    <p><a href="${href}" target="_blank" rel="noopener noreferrer">填寫問卷</a></p>
+  </div>`;
+}
+
 interface ArtistApprovalEmailData {
   email: string;
   displayName?: string;
@@ -186,7 +199,8 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
   const artistNamesText = artistNames.map(escapeHtml).join('、');
   const pronoun = isSingle ? ` ${escapeHtml(artistNames[0])} ` : '他們';
 
-  const html = renderLayout(`    <p>${userName} 你好～</p>
+  const html = renderLayout(
+    `    <p>${userName} 你好～</p>
 
     <p>感謝你為 STELLAR 生咖地圖平台社群的貢獻！</p>
 
@@ -194,7 +208,17 @@ export async function sendArtistApprovalEmail(data: ArtistApprovalEmailData): Pr
 
     <p>現在所有粉絲都可以在平台上看到${pronoun}並且為${pronoun}新增生咖了～！</p>
 
-    <p>已經可以在 STELLAR 首頁查看囉：<a href="https://www.stellar-zone.com">https://www.stellar-zone.com</a></p>`);
+    <p>已經可以在 STELLAR 首頁查看囉：<a href="https://www.stellar-zone.com">https://www.stellar-zone.com</a></p>`,
+    {
+      afterContent: surveyBlock(
+        [
+          '想聽你分享參加或是舉辦生日應援的經驗～！',
+          '花 3 分鐘填寫這份小問卷，讓 STELLAR 因為你成為更讚的平台！',
+        ],
+        '藝人通過信'
+      ),
+    }
+  );
 
   await sendAndLog(
     { from: FROM, to: email, subject, html },
@@ -258,13 +282,24 @@ export async function sendEventApprovalEmail(data: EventApprovalEmailData): Prom
     )
     .join('<br>');
 
-  const html = renderLayout(`    <p>${userName} 你好～</p>
+  const html = renderLayout(
+    `    <p>${userName} 你好～</p>
 
     <p>你投稿的活動 <strong>${eventTitlesText}</strong> 已通過我們的審核，</p>
 
     <p>現在所有粉絲都可以在平台上看到這個活動了～！</p>
 
-    <p>點擊後可以前往活動頁面查看：<br>${eventLinks}</p>`);
+    <p>點擊後可以前往活動頁面查看：<br>${eventLinks}</p>`,
+    {
+      afterContent: surveyBlock(
+        [
+          '想聽你分享舉辦生日應援的經驗～！',
+          '花 3 分鐘填這份問卷，讓 STELLAR 因為你而成為對其他主辦更有用的平台～！',
+        ],
+        '活動通過信'
+      ),
+    }
+  );
 
   await sendAndLog(
     { from: FROM, to: email, subject, html },
