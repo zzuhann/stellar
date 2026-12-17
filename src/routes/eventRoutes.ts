@@ -1,11 +1,17 @@
 import { Router } from 'express';
 import { EventController } from '../controllers/eventController';
 import { authenticateToken, requireAdmin, optionalAuthenticate } from '../middleware/auth';
-import { eventViewLimiter } from '../middleware/rateLimiters';
-import { validateRequest, eventSchemas } from '../middleware/validation';
+import {
+  eventViewLimiter,
+  eventPreviewReadLimiter,
+  eventPreviewPublishLimiter,
+} from '../middleware/rateLimiters';
+import { validateRequest, eventSchemas, eventPreviewSchemas } from '../middleware/validation';
+import { EventPreviewController } from '../controllers/eventPreviewController';
 
 const router = Router();
 const eventController = new EventController();
+const eventPreviewController = new EventPreviewController();
 
 // 公開路由（使用 optionalAuthenticate 來支援 checkFavorite 參數）
 router.get('/', optionalAuthenticate, (req, res) => eventController.getActiveEvents(req, res));
@@ -32,6 +38,23 @@ router.get('/me', authenticateToken, (_req, res) => {
 // 使用 optionalAuthenticate 來取得收藏狀態（如果已登入）
 router.get('/:id', optionalAuthenticate, (req, res) => eventController.getEventById(req, res));
 router.post('/:id/view', eventViewLimiter, (req, res) => eventController.recordView(req, res));
+
+// 主辦預覽連結（匯入活動）：讀取、直接上架免登入；認領要 Google 登入
+router.get('/:id/preview', eventPreviewReadLimiter, (req, res) =>
+  eventPreviewController.getPreview(req, res)
+);
+router.post(
+  '/:id/preview/publish',
+  eventPreviewPublishLimiter,
+  validateRequest({ body: eventPreviewSchemas.action }),
+  (req, res) => eventPreviewController.publish(req, res)
+);
+router.post(
+  '/:id/preview/claim',
+  authenticateToken,
+  validateRequest({ body: eventPreviewSchemas.action }),
+  (req, res) => eventPreviewController.claim(req, res)
+);
 
 // 其他需要登入的路由
 router.post('/', authenticateToken, validateRequest({ body: eventSchemas.create }), (req, res) =>

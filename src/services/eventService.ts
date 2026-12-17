@@ -16,9 +16,12 @@ import {
 import { UserService } from './userService';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { syncEventVenue } from './eventVenueSync';
+import { withCreatedByRole } from './createdByRole';
 import { cache } from '../utils/cache';
 import { generateEventSlug } from '../utils/eventSlug';
+import { generatePreviewKey } from '../utils/eventPreview';
 import {
+  PrivateEventField,
   toPublicEvent,
   toPublicEvents,
   withNormalizedSource,
@@ -30,6 +33,7 @@ import {
   sendEventApprovalEmails,
   sendEventSubmissionNotification,
   sendEventRejectionEmails,
+  sendHostPreviewActionNotification,
 } from './emailService';
 import { AppError } from '../utils/AppError';
 
@@ -39,7 +43,7 @@ export class EventService {
 
   // Approved, not-ended events with corrupted datetimes dropped and submitter email and source stripped.
   // Cached 24h with a lock; expiry is re-checked on every read so callers never see ended events.
-  async getApprovedActiveEventsBase(): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>[]> {
+  async getApprovedActiveEventsBase(): Promise<Omit<CoffeeEvent, PrivateEventField>[]> {
     this.checkFirebaseConfig();
 
     const events = await cache.getWithLock(
@@ -118,8 +122,8 @@ export class EventService {
       this.collection.where('status', '==', 'pending').orderBy('createdAt', 'desc').get()
     );
 
-    return snapshot.docs.map(doc =>
-      withNormalizedSource({ id: doc.id, ...doc.data() } as CoffeeEvent)
+    return withCreatedByRole(
+      snapshot.docs.map(doc => withNormalizedSource({ id: doc.id, ...doc.data() } as CoffeeEvent))
     );
   }
 
@@ -461,7 +465,7 @@ export class EventService {
     };
   }
 
-  private async prepareEventForResponse(
+  async prepareEventForResponse(
     rawEvent: CoffeeEvent,
     userId?: string
   ): Promise<CoffeeEvent | CoffeeEventWithFavorite> {
@@ -637,6 +641,8 @@ export class EventService {
         }),
       ...(eventData.untilGone && { untilGone: true }),
       source: eventData.source ?? ('submission' as const),
+      // Imported events get the secret for the host preview link (admin-only field)
+      ...(eventData.source === 'import' && { previewKey: generatePreviewKey() }),
       status: 'pending' as const,
       createdBy: userId,
       createdByEmail: userEmail || undefined,
@@ -675,7 +681,7 @@ export class EventService {
     updateData: UpdateEventData,
     userId: string,
     userRole: string
-  ): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>> {
+  ): Promise<Omit<CoffeeEvent, PrivateEventField>> {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(eventId);
     const doc = await withTimeoutAndRetry(() => docRef.get());
@@ -782,6 +788,13 @@ export class EventService {
 
     const existingData = doc.data() as CoffeeEvent;
 
+    await withTimeoutAndRetry(() => docRef.update(this.buildStatusUpdate(status, reason)));
+
+    return this.finishStatusChange(eventId, existingData, status, reason);
+  }
+
+  /** Fields written when an event is approved or rejected. */
+  buildStatusUpdate(status: 'approved' | 'rejected', reason?: string): Record<string, unknown> {
     const updateData: Record<string, unknown> = {
       status,
       updatedAt: Timestamp.now(),
@@ -795,8 +808,21 @@ export class EventService {
     else if (status === 'approved') {
       updateData.rejectedReason = null;
     }
+    return updateData;
+  }
 
-    await withTimeoutAndRetry(() => docRef.update(updateData));
+  /**
+   * Everything a review does after the status write: mails, artist activeEventIds, venue sync,
+   * caches. Shared by the admin review and the host's preview publish so both behave the same.
+   * `existingData` is the event as it was before the write.
+   */
+  async finishStatusChange(
+    eventId: string,
+    existingData: CoffeeEvent,
+    status: 'approved' | 'rejected',
+    reason?: string
+  ): Promise<CoffeeEvent> {
+    const docRef = this.collection.doc(eventId);
 
     // 狀態一旦成功寫入，立即清除收藏快取，不受後續 artists/venue 同步流程成功與否影響
     // Clear favorite cache since isFavorited caches the event's approval status
@@ -1061,13 +1087,19 @@ export class EventService {
   }
 
   // 非同步寄送審核通過通知信（不阻塞主流程）
+  // Events an admin still owns (e.g. imported for a host) get no approval mail: the admin approved it.
   private sendApprovalEmailAsync(events: CoffeeEvent[]): void {
-    const getUserDisplayName = async (userId: string): Promise<string | undefined> => {
-      const user = await this.userService.getUserById(userId);
-      return user?.displayName;
+    const users = new Map<string, ReturnType<UserService['getUserById']>>();
+    const getUser = (userId: string) => {
+      if (!users.has(userId)) users.set(userId, this.userService.getUserById(userId));
+      return users.get(userId)!;
     };
+    const getUserDisplayName = async (userId: string): Promise<string | undefined> =>
+      (await getUser(userId))?.displayName;
+    const isAdminUser = async (userId: string): Promise<boolean> =>
+      (await getUser(userId))?.role === 'admin';
 
-    sendEventApprovalEmails(events, getUserDisplayName).catch(err => {
+    sendEventApprovalEmails(events, getUserDisplayName, isAdminUser).catch(err => {
       console.error('Failed to send event approval emails:', err);
     });
   }
@@ -1085,7 +1117,7 @@ export class EventService {
   async resubmitEvent(
     eventId: string,
     userId: string
-  ): Promise<Omit<CoffeeEvent, 'createdByEmail' | 'source'>> {
+  ): Promise<Omit<CoffeeEvent, PrivateEventField>> {
     this.checkFirebaseConfig();
     const docRef = this.collection.doc(eventId);
     const doc = await withTimeoutAndRetry(() => docRef.get());
@@ -1210,6 +1242,17 @@ export class EventService {
     cache.delete('artists:approved');
     // 清除熱門藝人快取，因為活動數量改變會影響排名
     cache.clearPattern('artists:top:');
+
+    // 主辦認領匯入活動後自己刪掉：通知管理員。管理員自己刪、一般投稿都不寄。
+    // Fire-and-forget: a mail failure must not fail the delete.
+    if (eventData.source === 'import' && userRole !== 'admin') {
+      sendHostPreviewActionNotification({
+        action: 'deleted',
+        eventId,
+        eventTitle: eventData.title,
+        claimerEmail: eventData.createdByEmail,
+      }).catch(err => console.error('[email] host delete notification error:', err));
+    }
   }
 
   // 從 artists 的 activeEventIds 中移除 eventId
