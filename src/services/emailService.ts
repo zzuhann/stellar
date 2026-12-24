@@ -792,7 +792,8 @@ async function sendRejectionEmail(subject: ReviewSubject, data: RejectionEmailDa
 async function sendRejectionEmails(
   subject: ReviewSubject,
   rows: Array<{ createdByEmail?: string; createdBy: string; name: string; reason: string }>,
-  isAnonymousUser: (userId: string) => Promise<boolean>
+  isAnonymousUser: (userId: string) => Promise<boolean>,
+  isAdminUser: (userId: string) => Promise<boolean> = () => Promise.resolve(false)
 ): Promise<void> {
   if (!hasResendKey) {
     console.warn('RESEND_API_KEY not configured, skipping emails');
@@ -816,6 +817,11 @@ async function sendRejectionEmails(
   };
 
   for (const [email, { items, userIds }] of groups) {
+    const admins = await Promise.all([...userIds].map(isAdminUser));
+    if (admins.every(Boolean)) {
+      console.log('[email] skipping rejection mail: submitter is an admin');
+      continue;
+    }
     const anonymity = await Promise.all([...userIds].map(isAnonymous));
     await sendRejectionEmail(subject, {
       email,
@@ -844,12 +850,15 @@ export function sendArtistRejectionEmails(
 
 export function sendEventRejectionEmails(
   events: Array<{ createdByEmail?: string; createdBy: string; title: string; reason: string }>,
-  isAnonymousUser: (userId: string) => Promise<boolean>
+  isAnonymousUser: (userId: string) => Promise<boolean>,
+  // Skip events whose submitter is an admin (e.g. an import nobody claimed yet)
+  isAdminUser?: (userId: string) => Promise<boolean>
 ): Promise<void> {
   return sendRejectionEmails(
     '活動',
     events.map(e => ({ ...e, name: e.title })),
-    isAnonymousUser
+    isAnonymousUser,
+    isAdminUser
   );
 }
 

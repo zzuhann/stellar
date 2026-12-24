@@ -149,3 +149,37 @@ describe('sendEventApprovalEmails isAdminUser', () => {
     expect(recipients()).toEqual(['a@x.com']);
   });
 });
+
+describe('rejection mail skips admin submitters', () => {
+  it('single review: rejecting an unclaimed import sends no mail', async () => {
+    addDoc('e1', adminImport('匯入活動'));
+
+    await new EventService().updateEventStatus('e1', 'rejected', '資訊不全');
+    await flush();
+
+    expect(docs.e1.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'rejected' }));
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('batch review: only the fan gets the rejection mail', async () => {
+    addDoc('e1', adminImport('匯入甲'));
+    addDoc('e2', fanEvent('粉絲乙'));
+
+    await new EventService().batchUpdateEventStatus([
+      { eventId: 'e1', status: 'rejected', reason: 'r' },
+      { eventId: 'e2', status: 'rejected', reason: 'r' },
+    ]);
+    await flush();
+
+    expect(recipients()).toEqual(['fan@example.com']);
+  });
+
+  it('a host who claimed the import still gets the rejection mail', async () => {
+    addDoc('e1', { ...adminImport('已認領'), createdBy: 'fan-uid', createdByEmail: 'host@x.com' });
+
+    await new EventService().updateEventStatus('e1', 'rejected', '資訊不全');
+    await flush();
+
+    expect(recipients()).toEqual(['host@x.com']);
+  });
+});

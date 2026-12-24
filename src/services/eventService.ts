@@ -1105,12 +1105,18 @@ export class EventService {
   }
 
   // Fire-and-forget so mail never blocks the review response
+  // Same as approval: an admin rejecting an import it still owns gets no mail.
   private sendRejectionEmailAsync(events: Array<CoffeeEvent & { reason: string }>): void {
-    sendEventRejectionEmails(events, userId => this.userService.isAnonymousUser(userId)).catch(
-      err => {
-        console.error('Failed to send event rejection emails:', err);
-      }
-    );
+    const isAdminUser = async (userId: string): Promise<boolean> =>
+      (await this.userService.getUserById(userId))?.role === 'admin';
+
+    sendEventRejectionEmails(
+      events,
+      userId => this.userService.isAnonymousUser(userId),
+      isAdminUser
+    ).catch(err => {
+      console.error('Failed to send event rejection emails:', err);
+    });
   }
 
   // 重新送審功能
