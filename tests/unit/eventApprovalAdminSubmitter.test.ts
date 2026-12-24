@@ -34,7 +34,10 @@ jest.mock('../../src/services/eventVenueSync', () => ({
 jest.mock('../../src/services/userService', () => ({
   UserService: jest.fn().mockImplementation(() => ({
     isAnonymousUser: jest.fn().mockResolvedValue(false),
-    getUserById: (uid: string) => Promise.resolve(users[uid] ?? null),
+    getUserById: (uid: string) =>
+      uid === 'broken-uid'
+        ? Promise.reject(new Error('firestore timeout'))
+        : Promise.resolve(users[uid] ?? null),
   })),
 }));
 
@@ -172,6 +175,35 @@ describe('rejection mail skips admin submitters', () => {
     await flush();
 
     expect(recipients()).toEqual(['fan@example.com']);
+  });
+
+  it('same email on an admin import and a non-admin event: only the non-admin event is mailed', async () => {
+    addDoc('e1', adminImport('匯入甲'));
+    addDoc('e2', { ...fanEvent('同信箱的投稿'), createdByEmail: 'admin@stellar.example' });
+
+    await new EventService().batchUpdateEventStatus([
+      { eventId: 'e1', status: 'rejected', reason: 'r' },
+      { eventId: 'e2', status: 'rejected', reason: 'r' },
+    ]);
+    await flush();
+
+    expect(recipients()).toEqual(['admin@stellar.example']);
+    const html = (mockSend.mock.calls[0][0] as { html: string }).html;
+    expect(html).toContain('同信箱的投稿');
+    expect(html).not.toContain('匯入甲');
+  });
+
+  it('a failed role lookup does not stop the other rejection mails', async () => {
+    addDoc('e1', { ...fanEvent('查不到角色'), createdBy: 'broken-uid', createdByEmail: 'b@x.com' });
+    addDoc('e2', fanEvent('粉絲乙'));
+
+    await new EventService().batchUpdateEventStatus([
+      { eventId: 'e1', status: 'rejected', reason: 'r' },
+      { eventId: 'e2', status: 'rejected', reason: 'r' },
+    ]);
+    await flush();
+
+    expect(recipients().sort()).toEqual(['b@x.com', 'fan@example.com']);
   });
 
   it('a host who claimed the import still gets the rejection mail', async () => {

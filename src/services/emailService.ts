@@ -800,9 +800,22 @@ async function sendRejectionEmails(
     return;
   }
 
+  // Per row, before grouping by email: an admin-owned row (e.g. an unclaimed import) gets no
+  // mail. A failed lookup counts as not admin so everyone else still gets their reason.
+  const adminLookups = new Map<string, Promise<boolean>>();
+  const isAdmin = (uid: string) => {
+    if (!adminLookups.has(uid))
+      adminLookups.set(
+        uid,
+        isAdminUser(uid).catch(() => false)
+      );
+    return adminLookups.get(uid)!;
+  };
+  const admins = await Promise.all(rows.map(row => isAdmin(row.createdBy)));
+
   const groups = new Map<string, { items: RejectionItem[]; userIds: Set<string> }>();
-  for (const row of rows) {
-    if (!row.createdByEmail) continue;
+  for (const [i, row] of rows.entries()) {
+    if (!row.createdByEmail || admins[i]) continue;
     const group = groups.get(row.createdByEmail) ?? { items: [], userIds: new Set<string>() };
     group.items.push({ name: row.name, reason: row.reason });
     group.userIds.add(row.createdBy);
@@ -817,11 +830,6 @@ async function sendRejectionEmails(
   };
 
   for (const [email, { items, userIds }] of groups) {
-    const admins = await Promise.all([...userIds].map(isAdminUser));
-    if (admins.every(Boolean)) {
-      console.log('[email] skipping rejection mail: submitter is an admin');
-      continue;
-    }
     const anonymity = await Promise.all([...userIds].map(isAnonymous));
     await sendRejectionEmail(subject, {
       email,

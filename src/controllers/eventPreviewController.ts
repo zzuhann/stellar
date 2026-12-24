@@ -29,12 +29,13 @@ export class EventPreviewController {
   claim = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     res.set('X-Robots-Tag', 'noindex');
     const user = req.user!;
-    if (user.signInProvider !== 'google.com') {
-      throw new AppError(403, 'PREVIEW_CLAIM_GOOGLE_REQUIRED', '請使用 Google 帳號登入後再認領');
-    }
-    // An admin "claiming" keeps the event admin-owned: link stays valid but admins get a claim mail
+    // A claim by an admin would leave the event admin-owned (link still live, card still
+    // "waiting for host") while mailing "host claimed"; checked first so admins aren't sent to Google
     if (user.role === 'admin') {
       throw new AppError(403, 'PREVIEW_CLAIM_ADMIN', '管理員帳號不能認領活動');
+    }
+    if (user.signInProvider !== 'google.com') {
+      throw new AppError(403, 'PREVIEW_CLAIM_GOOGLE_REQUIRED', '請使用 Google 帳號登入後再認領');
     }
     const { k } = req.body as { k: string };
     res.json(
