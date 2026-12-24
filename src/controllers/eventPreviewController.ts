@@ -32,6 +32,10 @@ export class EventPreviewController {
     if (user.signInProvider !== 'google.com') {
       throw new AppError(403, 'PREVIEW_CLAIM_GOOGLE_REQUIRED', '請使用 Google 帳號登入後再認領');
     }
+    // An admin "claiming" keeps the event admin-owned: link stays valid but admins get a claim mail
+    if (user.role === 'admin') {
+      throw new AppError(403, 'PREVIEW_CLAIM_ADMIN', '管理員帳號不能認領活動');
+    }
     const { k } = req.body as { k: string };
     res.json(
       await this.previewService.claim(req.params.id as string, k, {

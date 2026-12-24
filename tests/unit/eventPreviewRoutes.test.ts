@@ -392,6 +392,16 @@ describe('POST /api/events/:id/preview/claim', () => {
     expect((await preview()).body.state).toBe('valid');
   });
 
+  it('admin account → 403, no mail, link stays valid', async () => {
+    const res = await claim('admin-token');
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('PREVIEW_CLAIM_ADMIN');
+    expect(store.coffeeEvents.imp1.createdBy).toBe('admin-uid');
+    expect(email.sendHostPreviewActionNotification).not.toHaveBeenCalled();
+    expect((await preview()).body.state).toBe('valid');
+  });
+
   it('no token → 401', async () => {
     const res = await request(app).post('/api/events/imp1/preview/claim').send({ k: KEY });
     expect(res.status).toBe(401);

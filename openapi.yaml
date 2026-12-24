@@ -399,7 +399,9 @@ paths:
               schema: { $ref: '#/components/schemas/ValidationError' }
         '401': { description: 沒登入或 token 無效（AUTH_TOKEN_MISSING／AUTH_TOKEN_INVALID） }
         '403':
-          description: 不是 Google 登入（訪客、email 密碼等）；連結仍然有效
+          description: >-
+            不是 Google 登入（訪客、email 密碼等，PREVIEW_CLAIM_GOOGLE_REQUIRED），或登入的是管理員帳號
+            （PREVIEW_CLAIM_ADMIN）；連結仍然有效
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
