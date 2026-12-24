@@ -40,6 +40,13 @@ describe('toPublicEvent', () => {
     expect(result).not.toHaveProperty('createdByEmail');
   });
 
+  it('移除 previewKey（主辦預覽連結的密鑰，只有管理員 API 看得到）', () => {
+    const event = baseEvent({ source: 'import', previewKey: 'secret-key' });
+    expect(toPublicEvent(event)).not.toHaveProperty('previewKey');
+    expect(toPublicEvents([event])[0]).not.toHaveProperty('previewKey');
+    expect(JSON.stringify(toPublicEvent(event))).not.toContain('secret-key');
+  });
+
   it('保留 createdBy（UID），前端依賴此欄位判斷本人投稿', () => {
     const result = toPublicEvent(baseEvent());
     expect(result.createdBy).toBe('uid-owner');

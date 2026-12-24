@@ -60,6 +60,7 @@ export interface CoffeeEvent {
   };
   untilGone?: boolean; // No announced end date; datetime.end is only the takedown time
   source?: EventSource; // Set once at creation, immutable; missing means 'submission'
+  previewKey?: string; // Imported events only: secret for the host preview link; admin-only, never public
   status: 'pending' | 'approved' | 'rejected';
   rejectedReason?: string; // 拒絕原因（status 為 rejected 時使用）
   viewCount?: number;

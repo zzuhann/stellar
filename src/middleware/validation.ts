@@ -945,6 +945,14 @@ export const eventSchemas = {
     }),
 };
 
+// Host preview link: the key travels in the body for publish / claim
+export const eventPreviewSchemas = {
+  action: z.preprocess(
+    body => body ?? {},
+    z.object({ k: z.string({ error: '缺少預覽連結的 key' }).min(1, '缺少預覽連結的 key').max(200) })
+  ),
+};
+
 // Import（貼文半自動匯入）相關的 schema
 export const importSchemas = {
   parseCaption: z.object({

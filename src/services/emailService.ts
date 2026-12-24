@@ -352,7 +352,9 @@ export async function sendEventApprovalEmails(
     title: string;
     createdBy: string;
   }>,
-  getUserDisplayName: (userId: string) => Promise<string | undefined>
+  getUserDisplayName: (userId: string) => Promise<string | undefined>,
+  // Skip events whose submitter is an admin (e.g. imported on a host's behalf)
+  isAdminUser: (userId: string) => Promise<boolean> = () => Promise.resolve(false)
 ): Promise<void> {
   if (!hasResendKey) {
     console.warn('RESEND_API_KEY not configured, skipping emails');
@@ -381,6 +383,10 @@ export async function sendEventApprovalEmails(
 
   // 發送郵件
   for (const [email, { events: eventList, userId }] of emailGroups) {
+    if (await isAdminUser(userId)) {
+      console.log(`[email] skipping event approval mail: submitter ${userId} is an admin`);
+      continue;
+    }
     const displayName = await getUserDisplayName(userId);
     await sendEventApprovalEmail({
       email,
@@ -597,6 +603,68 @@ export async function sendEventSubmissionNotification(
   }
 }
 
+/**
+ * 通知管理員：主辦透過預覽連結直接上架（published）或認領（claimed）了匯入活動，
+ * 或認領後自己刪掉了（deleted）。
+ * 不看白名單：這是主辦的動作，管理員一定要知道。
+ */
+export async function sendHostPreviewActionNotification(data: {
+  action: 'published' | 'claimed' | 'deleted';
+  eventId: string;
+  eventTitle: string;
+  claimerEmail?: string;
+}): Promise<void> {
+  if (!hasResendKey || !adminNotifyEmail) return;
+
+  const title = escapeHtml(data.eventTitle);
+  const email = escapeHtml(data.claimerEmail || '（未提供 email）');
+  const subjects = {
+    published: '[STELLAR] 主辦已直接上架匯入的活動',
+    claimed: '[STELLAR] 主辦已認領匯入的活動',
+    deleted: '[STELLAR] 主辦已刪除匯入的活動',
+  } as const;
+  const bodies = {
+    published: `<p>主辦透過預覽連結直接上架了：<strong>${title}</strong></p>`,
+    claimed: `<p>主辦透過預覽連結認領了：<strong>${title}</strong></p>
+  <p>認領人：${email}</p>
+  <p>活動仍在待審核，主辦可以自行編輯。</p>`,
+    deleted: `<p>主辦刪除了認領的匯入活動：<strong>${title}</strong></p>
+  <p>刪除人：${email}</p>`,
+  } as const;
+  // A deleted event has nothing left to look at in the admin panel.
+  const adminLink =
+    data.action === 'deleted'
+      ? ''
+      : '<p><a href="https://www.stellar-zone.com/admin-new/review">前往後台</a></p>';
+  const subject = subjects[data.action];
+  const html = `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+  ${bodies[data.action]}
+  <p>活動 ID：${escapeHtml(data.eventId)}</p>
+  ${adminLink}
+</body>
+</html>
+  `.trim();
+
+  try {
+    await sendEmail({
+      from: 'STELLAR <noreply@stellar-zone.com>',
+      to: adminNotifyEmail,
+      subject,
+      html,
+    });
+    console.log(`[email] host preview ${data.action} notification sent (event: ${data.eventId})`);
+  } catch (err) {
+    console.error(
+      `[email] failed to send host preview ${data.action} notification (event: ${data.eventId}):`,
+      err
+    );
+  }
+}
+
 export async function sendVenueSubmissionNotification(venueName: string): Promise<void> {
   if (!hasResendKey || !adminNotifyEmail) return;
 
@@ -751,16 +819,30 @@ async function sendRejectionEmail(subject: ReviewSubject, data: RejectionEmailDa
 async function sendRejectionEmails(
   subject: ReviewSubject,
   rows: Array<{ createdByEmail?: string; createdBy: string; name: string; reason: string }>,
-  isAnonymousUser: (userId: string) => Promise<boolean>
+  isAnonymousUser: (userId: string) => Promise<boolean>,
+  isAdminUser: (userId: string) => Promise<boolean> = () => Promise.resolve(false)
 ): Promise<void> {
   if (!hasResendKey) {
     console.warn('RESEND_API_KEY not configured, skipping emails');
     return;
   }
 
+  // Per row, before grouping by email: an admin-owned row (e.g. an unclaimed import) gets no
+  // mail. A failed lookup counts as not admin so everyone else still gets their reason.
+  const adminLookups = new Map<string, Promise<boolean>>();
+  const isAdmin = (uid: string) => {
+    if (!adminLookups.has(uid))
+      adminLookups.set(
+        uid,
+        isAdminUser(uid).catch(() => false)
+      );
+    return adminLookups.get(uid)!;
+  };
+  const admins = await Promise.all(rows.map(row => isAdmin(row.createdBy)));
+
   const groups = new Map<string, { items: RejectionItem[]; userIds: Set<string> }>();
-  for (const row of rows) {
-    if (!row.createdByEmail) continue;
+  for (const [i, row] of rows.entries()) {
+    if (!row.createdByEmail || admins[i]) continue;
     const group = groups.get(row.createdByEmail) ?? { items: [], userIds: new Set<string>() };
     group.items.push({ name: row.name, reason: row.reason });
     group.userIds.add(row.createdBy);
@@ -803,12 +885,15 @@ export function sendArtistRejectionEmails(
 
 export function sendEventRejectionEmails(
   events: Array<{ createdByEmail?: string; createdBy: string; title: string; reason: string }>,
-  isAnonymousUser: (userId: string) => Promise<boolean>
+  isAnonymousUser: (userId: string) => Promise<boolean>,
+  // Skip events whose submitter is an admin (e.g. an import nobody claimed yet)
+  isAdminUser?: (userId: string) => Promise<boolean>
 ): Promise<void> {
   return sendRejectionEmails(
     '活動',
     events.map(e => ({ ...e, name: e.title })),
-    isAnonymousUser
+    isAnonymousUser,
+    isAdminUser
   );
 }
 
