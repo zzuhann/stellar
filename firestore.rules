@@ -8,7 +8,7 @@ service cloud.firestore {
       allow create: if request.auth != null && request.auth.uid == userId
         && request.resource.data.keys().hasOnly(['email', 'displayName', 'photoURL', 'role', 'createdAt'])
         && request.resource.data.role == 'user'
-        && request.resource.data.email == request.auth.token.get('email', '')
+        && request.resource.data.email is string
         && request.resource.data.displayName is string
         && request.resource.data.photoURL is string
         && request.resource.data.createdAt is string;
